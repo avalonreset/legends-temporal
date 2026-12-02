@@ -201,7 +201,25 @@ def check_release(root: Path = ROOT) -> list[str]:
     changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
     m_chg = re.search(r"^#{1,3}\s+\[?v?(\d+\.\d+\.\d+)\]?", changelog, re.M)
     chg_ver = m_chg.group(1) if m_chg else None
-    vers = {ver_file, py_ver, init_ver, contract_ver, routes_ver, pack_ver, cff_ver, chg_ver}
+    catalog_path = root / "docs" / "catalog-entry.candidate.json"
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8")) if catalog_path.is_file() else {}
+    catalog_ver = catalog.get("version")
+    recipe_path = root / "docs" / "AGENT-RECIPE.md"
+    recipe_text = recipe_path.read_text(encoding="utf-8") if recipe_path.is_file() else ""
+    m_recipe = re.search(r"^Module\s+`legends-temporal`\s+v(\d+\.\d+\.\d+)\b", recipe_text, re.M)
+    recipe_ver = m_recipe.group(1) if m_recipe else None
+    vers = {
+        ver_file,
+        py_ver,
+        init_ver,
+        contract_ver,
+        routes_ver,
+        pack_ver,
+        cff_ver,
+        chg_ver,
+        catalog_ver,
+        recipe_ver,
+    }
     if None in vers or len(vers) != 1:
         issues.append(f"Version mismatch across metadata files: {vers}")
 

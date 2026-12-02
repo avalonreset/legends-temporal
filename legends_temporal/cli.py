@@ -59,6 +59,7 @@ def build_parser() -> argparse.ArgumentParser:
     add(sub, "agents", "preflight subscription agents, models and live auth")
     p = add(sub, "doctor", "offline readiness; --live adds cluster checks")
     p.add_argument("--live", action="store_true")
+    p.add_argument("--offline", action="store_true", help="explicit offline readiness check (default)")
     add(sub, "resources", "absolute paths of recipe, contract, knowledge pack and skill")
 
     cfg = sub.add_parser("config", help="show or initialize configuration").add_subparsers(dest="sub", required=True)
@@ -375,6 +376,8 @@ async def _dispatch(a: argparse.Namespace, profile: Profile) -> dict[str, Any]:
                                        (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip(), EXIT_ERROR)
         return json.loads(proc.stdout)
     if cmd == "doctor":
+        if a.live and a.offline:
+            raise ConfigError("choose either --live or --offline, not both")
         return await doctor.run_doctor(profile, live=a.live, config=a.config, timeout_s=a.timeout)
     if cmd == "resources":
         return {"ok": True, "root": str(doctor.ROOT), "paths": doctor.resource_paths()}

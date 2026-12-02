@@ -38,17 +38,68 @@ TEMPORAL_UI_IMAGE = "temporalio/ui:2.58.1"
 
 MIN_TEMPORAL_CLI_VERSION = (1, 10, 1)
 MIN_TEMPORAL_CLI_VERSION_STR = "1.10.1"
+_TEMPORAL_CLI_VER_RE = re.compile(r"\btemporal\s+version\s+v?(\d+)\.(\d+)(?:\.(\d+))?\b", re.IGNORECASE)
 _SEMVER_RE = re.compile(r"\bv?(\d+)\.(\d+)(?:\.(\d+))?\b")
+_SAFE_IDENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_VALID_ROLES = frozenset({"control", "exec", "all"})
+_CGNAT_NET = ipaddress.IPv4Network("100.64.0.0/10")
+_BROADCAST_V4 = ipaddress.IPv4Address("255.255.255.255")
+_DOC_NETS = (
+    ipaddress.IPv4Network("192.0.2.0/24"),
+    ipaddress.IPv4Network("198.51.100.0/24"),
+    ipaddress.IPv4Network("203.0.113.0/24"),
+    ipaddress.IPv6Network("2001:db8::/32"),
+)
 
 
 def parse_semver(text: str | None) -> tuple[int, int, int] | None:
-    """Extract the first major.minor[.patch] version tuple from CLI output."""
+    """Extract major.minor[.patch] version tuple from CLI output, preferring anchored `temporal version`."""
     if not text:
         return None
-    match = _SEMVER_RE.search(text)
+    match = _TEMPORAL_CLI_VER_RE.search(text) or _SEMVER_RE.search(text)
     if not match:
         return None
     return (int(match.group(1)), int(match.group(2)), int(match.group(3) or 0))
+
+
+def _validate_ident(label: str, value: Any) -> str:
+    if not isinstance(value, str) or not _SAFE_IDENT_RE.fullmatch(value):
+        raise ValueError(
+            f"Invalid {label} {value!r}: must match ^[A-Za-z0-9._-]+$ "
+            "(no spaces, quotes, or control characters)."
+        )
+    return value
+
+
+def _validate_port(label: str, port: Any) -> int:
+    if isinstance(port, bool) or not isinstance(port, int) or not (1 <= port <= 65535):
+        raise ValueError(f"Invalid {label} {port!r}: must be an integer between 1 and 65535.")
+    return port
+
+
+def _is_link_or_junction(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    return bool(is_junction and is_junction())
+
+
+def _write_bootstrap_files(out_dir: Path, files: dict[str, str]) -> None:
+    """Safely write bootstrap files with LF line endings, refusing symlinked/junctioned dirs or targets."""
+    for candidate in (out_dir, *out_dir.parents):
+        if _is_link_or_junction(candidate):
+            raise ValueError(f"Refusing to write through symlink or junction: {candidate}")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if _is_link_or_junction(out_dir):
+        raise ValueError(f"Refusing to write through symlink or junction: {out_dir}")
+    resolved_out = out_dir.resolve()
+    for fpath, content in files.items():
+        target = Path(fpath)
+        if _is_link_or_junction(target):
+            raise ValueError(f"Refusing to overwrite symlink or junction: {target}")
+        if target.parent.resolve() != resolved_out:
+            raise ValueError(f"Refusing to write outside output directory: {target}")
+        target.write_text(content, encoding="utf-8", newline="\n")
 
 
 def detect_temporal_cli(
@@ -74,6 +125,7 @@ def detect_temporal_cli(
         }
 
     output = ""
+    returncode: int | None = None
     try:
         proc = runner(
             [resolved, "--version"],
@@ -83,9 +135,24 @@ def detect_temporal_cli(
             check=False,
             creationflags=NO_WINDOW,
         )
+        returncode = getattr(proc, "returncode", 0)
         output = f"{getattr(proc, 'stdout', '') or ''}\n{getattr(proc, 'stderr', '') or ''}"
     except (OSError, subprocess.SubprocessError):
         output = ""
+        returncode = None
+
+    if returncode is not None and returncode != 0:
+        return {
+            "found": True,
+            "path": resolved,
+            "version": None,
+            "meets_minimum": False,
+            "min_version": MIN_TEMPORAL_CLI_VERSION_STR,
+            "hint": (
+                f"`temporal --version` exited with code {returncode}; ensure Temporal CLI >= "
+                f"{MIN_TEMPORAL_CLI_VERSION_STR} is properly installed and executable."
+            ),
+        }
 
     parsed = parse_semver(output)
     if parsed is None:
@@ -131,7 +198,11 @@ def plan_local(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Plan or launch a SQLite-persisted local Temporal dev server."""
-    ns = namespace or profile.namespace or "default"
+    _validate_ident("profile.name", profile.name)
+    ns = _validate_ident("namespace", namespace if namespace is not None else (profile.namespace or "default"))
+    _validate_ident("workflow_queue", profile.workflow_queue or "legends-temporal")
+    port = _validate_port("port", port)
+    ui_port = _validate_port("ui_port", ui_port)
     resolved_db = Path(db_path).expanduser() if db_path else (Path.home() / ".legends-temporal" / "temporal-dev.db")
     cli_info = detect_temporal_cli()
     temporal_bin = cli_info["path"]
@@ -225,13 +296,18 @@ def plan_local(
 
 
 def _parse_bind_ip(bind_ip: str) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, str, str]:
-    """Validate bind_ip, rejecting blank/invalid/unspecified addresses, and return (ip, canonical, host_bind)."""
-    raw = (bind_ip or "").strip()
-    if raw.startswith("[") and raw.endswith("]"):
-        raw = raw[1:-1].strip()
-    if not raw:
+    """Validate bind_ip, allowing only loopback, private, link-local, or CGNAT (100.64.0.0/10) addresses."""
+    if not isinstance(bind_ip, str):
         raise ValueError(
             "Invalid bind_ip: must be a non-empty IPv4 or IPv6 address "
+            "(use 127.0.0.1, ::1, or a private Tailscale/WireGuard IP)."
+        )
+    raw = bind_ip.strip()
+    if raw.startswith("[") and raw.endswith("]"):
+        raw = raw[1:-1].strip()
+    if not raw or "%" in raw:
+        raise ValueError(
+            f"Invalid bind_ip {bind_ip!r}: must be a non-empty, unscoped IPv4 or IPv6 address "
             "(use 127.0.0.1, ::1, or a private Tailscale/WireGuard IP)."
         )
     try:
@@ -241,14 +317,32 @@ def _parse_bind_ip(bind_ip: str) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6
             f"Invalid bind_ip {bind_ip!r}: must be a valid IPv4 or IPv6 address "
             "(use 127.0.0.1, ::1, or a private Tailscale/WireGuard IP)."
         ) from exc
-    is_unspec = ip.is_unspecified or (
-        isinstance(ip, ipaddress.IPv6Address)
-        and ip.ipv4_mapped is not None
-        and ip.ipv4_mapped.is_unspecified
-    )
-    if is_unspec:
+    if getattr(ip, "scope_id", None):
+        raise ValueError(
+            f"Refusing scoped IPv6 bind_ip {bind_ip!r}; "
+            "use 127.0.0.1, ::1, or an unscoped private Tailscale/WireGuard IP."
+        )
+    effective = ip.ipv4_mapped if (isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None) else ip
+    if effective.is_unspecified:
         raise ValueError(
             f"Refusing to bind unauthenticated Temporal gRPC to unspecified address {ip}; "
+            "use 127.0.0.1, ::1, or a private Tailscale/WireGuard IP."
+        )
+    if effective.is_multicast or effective == _BROADCAST_V4:
+        raise ValueError(
+            f"Refusing to bind unauthenticated Temporal gRPC to multicast/broadcast address {ip}; "
+            "use 127.0.0.1, ::1, or a private Tailscale/WireGuard IP."
+        )
+    if any(effective in net for net in _DOC_NETS if effective.version == net.version):
+        raise ValueError(
+            f"Refusing to bind unauthenticated Temporal gRPC to documentation address {ip}; "
+            "use 127.0.0.1, ::1, or a private Tailscale/WireGuard IP."
+        )
+    in_cgnat = isinstance(effective, ipaddress.IPv4Address) and effective in _CGNAT_NET
+    is_allowed_scope = effective.is_loopback or effective.is_private or effective.is_link_local or in_cgnat
+    if effective.is_global or not is_allowed_scope:
+        raise ValueError(
+            f"Refusing to bind unauthenticated Temporal gRPC to non-private address {ip}; "
             "use 127.0.0.1, ::1, or a private Tailscale/WireGuard IP."
         )
     canonical = str(ip)
@@ -269,8 +363,11 @@ def plan_compose(
 ) -> dict[str, Any]:
     """Generate a hardened self-hosted PostgreSQL + Temporal + UI + control-worker Docker Compose blueprint."""
     ip, canonical_ip, host_bind = _parse_bind_ip(bind_ip)
-    ns = namespace or profile.namespace or "default"
-    wq = profile.workflow_queue or "legends-temporal"
+    _validate_ident("profile.name", profile.name)
+    ns = _validate_ident("namespace", namespace if namespace is not None else (profile.namespace or "default"))
+    wq = _validate_ident("workflow_queue", profile.workflow_queue or "legends-temporal")
+    grpc_port = _validate_port("grpc_port", grpc_port)
+    ui_port = _validate_port("ui_port", ui_port)
     out_dir = Path(output_dir)
     grpc_address = f"{host_bind}:{grpc_port}"
     ui_url = f"http://{host_bind}:{ui_port}"
@@ -377,9 +474,7 @@ LEGENDS_TEMPORAL_WORKFLOW_QUEUE={wq}
     }
     should_write = bool(write and not dry_run)
     if should_write:
-        out_dir.mkdir(parents=True, exist_ok=True)
-        for fpath, content in files.items():
-            Path(fpath).write_text(content, encoding="utf-8")
+        _write_bootstrap_files(out_dir, files)
     return {
         "ok": True,
         "target": "compose",
@@ -410,6 +505,11 @@ def plan_systemd(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Generate Linux systemd service and backup timer units for legends-temporal."""
+    _validate_ident("profile.name", profile.name)
+    _validate_ident("namespace", profile.namespace or "default")
+    _validate_ident("workflow_queue", profile.workflow_queue or "legends-temporal")
+    if not isinstance(role, str) or role not in _VALID_ROLES:
+        raise ValueError(f"Invalid role {role!r}: must be one of {sorted(_VALID_ROLES)}.")
     out_dir = Path(output_dir)
     worker_unit = f"""[Unit]
 Description=legends-temporal ScriptJob Worker (role={role}, profile={profile.name})
@@ -450,9 +550,7 @@ WantedBy=timers.target
     }
     should_write = bool(write and not dry_run)
     if should_write:
-        out_dir.mkdir(parents=True, exist_ok=True)
-        for fpath, content in files.items():
-            Path(fpath).write_text(content, encoding="utf-8")
+        _write_bootstrap_files(out_dir, files)
     return {
         "ok": True,
         "target": "systemd",

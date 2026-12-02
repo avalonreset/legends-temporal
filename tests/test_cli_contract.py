@@ -89,6 +89,24 @@ def test_resources_command(capsys):
     assert "docs/AGENT-RECIPE.md" in out["paths"]
 
 
+def test_doctor_offline_flag_and_contract_env(capsys):
+    assert "LEGENDS_TEMPORAL_PROFILE" in CONTRACT["env"]
+    assert "--offline" in CONTRACT["commands"]["doctor"]
+
+    rc = cli.main(["doctor", "--offline", "--json"])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["ok"] is True
+    assert out["live"] is False
+
+    rc_both = cli.main(["doctor", "--live", "--offline", "--json"])
+    assert rc_both == 2
+    err = json.loads(capsys.readouterr().out)
+    assert err["ok"] is False
+    assert err["error"] == "USAGE"
+    assert "choose either --live or --offline, not both" in err["message"]
+
+
 # ---------------- delay parser ----------------
 
 @pytest.mark.parametrize("spec,secs", [("90", 90), ("90s", 90), ("15m", 900), ("2h", 7200), ("1d", 86400),

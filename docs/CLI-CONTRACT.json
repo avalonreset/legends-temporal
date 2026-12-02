@@ -22,7 +22,8 @@
     "TEMPORAL_TLS": "set to 1|true|yes to enable TLS",
     "TEMPORAL_CONFIG_FILE": "optional official temporal.toml envconfig path (fallback below config.json)",
     "TEMPORAL_PROFILE": "optional profile name inside temporal.toml (default: default)",
-    "LEGENDS_TEMPORAL_CONFIG": "config file path"
+    "LEGENDS_TEMPORAL_CONFIG": "config file path",
+    "LEGENDS_TEMPORAL_PROFILE": "named profile override below --profile"
   },
   "exit_codes": {
     "0": "ok",
@@ -46,7 +47,7 @@
   "commands": {
     "version": [],
     "agents": [],
-    "doctor": ["--live"],
+    "doctor": ["--live", "--offline"],
     "resources": [],
     "config show": [],
     "config init": ["--path"],

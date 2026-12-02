@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -43,14 +44,19 @@ def offline_checks(profile: Profile, config: str | None = None, root: Path = ROO
     checks = []
     py_ok = sys.version_info >= (3, 11)
     checks.append(_check("python", "PASS" if py_ok else "FAIL", sys.version.split()[0]))
+    import importlib.metadata as md
     try:
-        import importlib.metadata as md
         ver = md.version("temporalio")
-        parts = tuple(int(x) for x in ver.split(".")[:2])
-        sdk_ok = MIN_SDK <= parts < MAX_SDK_EXCLUSIVE
-        checks.append(_check("temporalio_sdk", "PASS" if sdk_ok else "FAIL", ver))
-    except Exception:  # noqa: BLE001
+    except md.PackageNotFoundError:
         checks.append(_check("temporalio_sdk", "FAIL", "not installed: python -m pip install 'temporalio>=1.8,<2'"))
+    else:
+        m = re.match(r"^(\d+)\.(\d+)", ver.strip())
+        if m:
+            parts = (int(m.group(1)), int(m.group(2)))
+            sdk_ok = MIN_SDK <= parts < MAX_SDK_EXCLUSIVE
+        else:
+            sdk_ok = False
+        checks.append(_check("temporalio_sdk", "PASS" if sdk_ok else "FAIL", ver))
     cli_info = detect_temporal_cli()
     if cli_info["found"] and cli_info["meets_minimum"]:
         checks.append(_check("temporal_cli", "PASS", {
@@ -73,11 +79,12 @@ def offline_checks(profile: Profile, config: str | None = None, root: Path = ROO
             "(not required by this module; needed for `bootstrap local` with Chrome 158+ Web UI)",
         ))
     cpath = config_path(config)
+    pub = profile.public_dict()
     checks.append(_check("config", "PASS", {"path": str(cpath), "exists": cpath.exists(),
                                             "profile": profile.name, "source": profile.source,
                                             "address": profile.address, "namespace": profile.namespace,
-                                            "tls": bool(profile.tls or profile.tls_cert),
-                                            "api_key_present": bool(profile.api_key())}))
+                                            "tls": bool(profile.tls or pub["tls_cert_present"] or pub["tls_ca_present"]),
+                                            "api_key_present": pub["api_key_present"]}))
     missing = [rel for rel, p in resource_paths(root).items() if not Path(p).exists()]
     pack_ok = True
     pack = root / "knowledge" / "temporal" / "pack.json"

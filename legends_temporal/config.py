@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
@@ -100,9 +101,16 @@ class Profile:
         inline = getattr(self, "_inline_api_key", None)
         return str(inline) if inline else None
 
-    def public_dict(self) -> dict[str, Any]:
+    def public_dict(self, env: Mapping[str, str] | None = None) -> dict[str, Any]:
         d = asdict(self)
-        d["api_key_present"] = bool(self.api_key())
+        if env is None and hasattr(self, "_api_key_resolved"):
+            api_key_present = bool(getattr(self, "_api_key_resolved"))
+        else:
+            api_key_present = bool(self.api_key(env))
+        d["api_key_present"] = api_key_present
+        d["tls_ca_present"] = bool(self.tls_ca or getattr(self, "_inline_tls_ca", None))
+        d["tls_cert_present"] = bool(self.tls_cert or getattr(self, "_inline_tls_cert", None))
+        d["tls_key_present"] = bool(self.tls_key or getattr(self, "_inline_tls_key", None))
         return d
 
 
@@ -160,7 +168,9 @@ def validate_profile(p: Profile) -> None:
         raise ConfigError("namespace must not be empty")
     if p.notify.kind not in {"stdout", "buzz", "webhook", "none"}:
         raise ConfigError(f"notify.kind '{p.notify.kind}' must be stdout|buzz|webhook|none")
-    if bool(p.tls_cert) != bool(p.tls_key):
+    has_cert = bool(p.tls_cert or getattr(p, "_inline_tls_cert", None))
+    has_key = bool(p.tls_key or getattr(p, "_inline_tls_key", None))
+    if has_cert != has_key:
         raise ConfigError("mTLS needs both tls_cert and tls_key")
 
 
@@ -171,6 +181,42 @@ def tcp_reachable(address: str, timeout: float = 1.5) -> bool:
             return True
     except (OSError, ValueError):
         return False
+
+
+_TOML_SNIPPET_LINE_RE = re.compile(r"^\s*\d*\s*\|.*$|^\s*[\^~]+\s*$")
+_TOML_SECRET_KV_RE = re.compile(
+    r"(?i)\b(api_key|client_key(?:_data|_path)?|client_private_key)\b\s*=\s*[^\r\n]+"
+)
+_PEM_BLOCK_RE = re.compile(r"-----BEGIN [^-]+-----.*", re.DOTALL)
+
+
+def _safe_toml_error(exc: BaseException) -> str:
+    """Strip Rust TOML source-snippet frames and redact secret/PEM literals from parse errors."""
+    kept: list[str] = []
+    for raw_line in str(exc).splitlines():
+        if _TOML_SNIPPET_LINE_RE.match(raw_line):
+            continue
+        line = raw_line.strip()
+        if not line:
+            continue
+        line = _PEM_BLOCK_RE.sub("[REDACTED_PEM]", line)
+        line = _TOML_SECRET_KV_RE.sub(r"\1 = [REDACTED]", line)
+        kept.append(line)
+    if not kept:
+        return f"{type(exc).__name__}: invalid temporal.toml configuration"
+    return ": ".join(kept)
+
+
+def _assign_tls_source(prof: Profile, path_attr: str, inline_attr: str, src: Any) -> None:
+    """Store Path TLS artifacts in public path fields and inline bytes/str PEM data in private attributes."""
+    if isinstance(src, Path):
+        setattr(prof, path_attr, str(src))
+    elif isinstance(src, bytes):
+        if src:
+            setattr(prof, inline_attr, src)
+    elif isinstance(src, str):
+        if src:
+            setattr(prof, inline_attr, src.encode("utf-8"))
 
 
 def load_temporal_toml_profiles(
@@ -197,7 +243,9 @@ def load_temporal_toml_profiles(
             cfg = ClientConfig.load(override_env_vars=env_map)
     except Exception as exc:  # noqa: BLE001
         if explicit_file:
-            raise ConfigError(f"temporal.toml config {explicit_file} could not be loaded: {exc}") from exc
+            raise ConfigError(
+                f"temporal.toml config {explicit_file} could not be loaded: {_safe_toml_error(exc)}"
+            ) from exc
         return {}, source
 
     return dict(getattr(cfg, "profiles", None) or {}), source
@@ -223,12 +271,9 @@ def _profile_from_temporal_toml(name: str, cfg_prof: Any, source: str) -> Profil
             prof.tls = True
             if getattr(tls, "server_name", None):
                 prof.tls_server_name = str(tls.server_name)
-            if isinstance(getattr(tls, "server_root_ca_cert", None), (str, Path)):
-                prof.tls_ca = str(tls.server_root_ca_cert)
-            if isinstance(getattr(tls, "client_cert", None), (str, Path)):
-                prof.tls_cert = str(tls.client_cert)
-            if isinstance(getattr(tls, "client_private_key", None), (str, Path)):
-                prof.tls_key = str(tls.client_private_key)
+            _assign_tls_source(prof, "tls_ca", "_inline_tls_ca", getattr(tls, "server_root_ca_cert", None))
+            _assign_tls_source(prof, "tls_cert", "_inline_tls_cert", getattr(tls, "client_cert", None))
+            _assign_tls_source(prof, "tls_key", "_inline_tls_key", getattr(tls, "client_private_key", None))
     validate_profile(prof)
     return prof
 
@@ -241,6 +286,7 @@ def resolve_profile(
     env: dict[str, str] | None = None,
     probe=tcp_reachable,
 ) -> Profile:
+    custom_env = env is not None
     env = os.environ if env is None else env
     path = config_path(config, env)
     data = load_config_file(path)
@@ -276,15 +322,24 @@ def resolve_profile(
         prof.address = env["TEMPORAL_ADDRESS"]
     if env.get("TEMPORAL_NAMESPACE"):
         prof.namespace = env["TEMPORAL_NAMESPACE"]
-    for key, attr in (("TEMPORAL_TLS_CERT", "tls_cert"), ("TEMPORAL_TLS_KEY", "tls_key"),
-                      ("TEMPORAL_TLS_CA", "tls_ca"), ("TEMPORAL_TLS_SERVER_NAME", "tls_server_name")):
+    for key, attr, inline_attr in (
+        ("TEMPORAL_TLS_CERT", "tls_cert", "_inline_tls_cert"),
+        ("TEMPORAL_TLS_KEY", "tls_key", "_inline_tls_key"),
+        ("TEMPORAL_TLS_CA", "tls_ca", "_inline_tls_ca"),
+        ("TEMPORAL_TLS_SERVER_NAME", "tls_server_name", None),
+    ):
         if env.get(key):
             setattr(prof, attr, env[key])
+            if inline_attr and hasattr(prof, inline_attr):
+                delattr(prof, inline_attr)
             prof.tls = True
     if env.get("TEMPORAL_TLS", "").lower() in {"1", "true", "yes"}:
         prof.tls = True
-    if prof.api_key(env):
+    has_api_key = bool(prof.api_key(env))
+    if has_api_key:
         prof.tls = True
+    if custom_env:
+        prof._api_key_resolved = has_api_key  # type: ignore[attr-defined]
     if address:
         prof.address = address
     if namespace:

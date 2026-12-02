@@ -63,12 +63,16 @@ async def connect(profile: Profile, identity: str | None = None, timeout_s: floa
     from temporalio.client import Client
     from temporalio.service import TLSConfig
 
+    inline_ca: bytes | None = getattr(profile, "_inline_tls_ca", None) or None
+    inline_cert: bytes | None = getattr(profile, "_inline_tls_cert", None) or None
+    inline_key: bytes | None = getattr(profile, "_inline_tls_key", None) or None
+
     tls: Any = False
-    if profile.tls or profile.tls_cert or profile.tls_ca:
+    if profile.tls or profile.tls_cert or profile.tls_ca or inline_cert or inline_ca:
         tls = TLSConfig(
-            server_root_ca_cert=_read_bytes(profile.tls_ca) if profile.tls_ca else None,
-            client_cert=_read_bytes(profile.tls_cert) if profile.tls_cert else None,
-            client_private_key=_read_bytes(profile.tls_key) if profile.tls_key else None,
+            server_root_ca_cert=inline_ca or (_read_bytes(profile.tls_ca) if profile.tls_ca else None),
+            client_cert=inline_cert or (_read_bytes(profile.tls_cert) if profile.tls_cert else None),
+            client_private_key=inline_key or (_read_bytes(profile.tls_key) if profile.tls_key else None),
             domain=profile.tls_server_name or None,
         )
     api_key = profile.api_key()

@@ -432,3 +432,340 @@ def test_queue_poller_clamps_negative_clock_skew_age():
     res_stale = queues._poller(stale_poller, now)
     assert res_stale["age_s"] == 200.0
     assert res_stale["live"] is False
+
+
+# ---------------- Stage 4C security & contract regressions (F-01 through F-07) ----------------
+
+@pytest.mark.parametrize(
+    "bad_ip",
+    [
+        'fe80::1%"\n  evil: true',
+        "fe80::1%eth0",
+        "[fe80::1%eth0]",
+        "8.8.8.8",
+        "1.1.1.1",
+        "2606:4700:4700::1111",
+        "::ffff:8.8.8.8",
+        "224.0.0.1",
+        "ff02::1",
+        "255.255.255.255",
+        "192.0.2.1",
+        "198.51.100.1",
+        "203.0.113.1",
+        "2001:db8::1",
+    ],
+)
+def test_f01_bootstrap_compose_rejects_scoped_public_multicast_broadcast_and_doc_ips(bad_ip):
+    with pytest.raises(ValueError):
+        bootstrap.plan_compose(PROFILE, bind_ip=bad_ip, dry_run=True)
+
+
+@pytest.mark.parametrize(
+    "allowed_ip",
+    [
+        "127.0.0.1",
+        "::1",
+        "10.0.0.5",
+        "172.16.0.5",
+        "192.168.1.5",
+        "100.64.1.2",
+        "fd7a:115c:a1e0::1",
+    ],
+)
+def test_f01_bootstrap_compose_allows_loopback_private_and_cgnat_ips(allowed_ip, tmp_path):
+    res = bootstrap.plan_compose(PROFILE, output_dir=str(tmp_path / "ok"), bind_ip=allowed_ip, dry_run=True)
+    assert res["ok"] is True
+    assert res["bind_ip"] == allowed_ip
+
+
+def test_f01_mcp_bootstrap_plan_blocks_scoped_ipv6_injection():
+    resp = mcp_server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 91,
+            "method": "tools/call",
+            "params": {
+                "name": "temporal_bootstrap_plan",
+                "arguments": {"target": "compose", "bind_ip": 'fe80::1%"\n      privileged: true\n      x: "'},
+            },
+        },
+        PROFILE,
+    )
+    assert resp is not None
+    assert resp["result"]["isError"] is True
+    body = json.loads(resp["result"]["content"][0]["text"])
+    assert body["error"] == "BAD_ARGUMENTS"
+
+
+def test_f02_temporal_toml_inline_tls_bytes_and_mixed_mtls(tmp_path, monkeypatch, capsys):
+    import asyncio
+    from temporalio.client import Client
+    from temporalio.service import TLSConfig
+    from legends_temporal import client as lt_client
+
+    cert_file = tmp_path / "client.crt"
+    cert_file.write_bytes(b"FILE-CERT-BYTES")
+
+    fake_key_pem = "-----BEGIN " + "PRIVATE KEY-----\nSYNTH-INLINE-KEY-MATERIAL\n-----END " + "PRIVATE KEY-----"
+    toml_file = tmp_path / "temporal.toml"
+    toml_file.write_text(
+        '[profile.inline_all]\n'
+        'address = "10.10.0.5:7233"\n'
+        'namespace = "ops"\n'
+        '[profile.inline_all.tls]\n'
+        'server_name = "ops.internal"\n'
+        'server_ca_cert_data = "SYNTH-CA-BYTES"\n'
+        'client_cert_data = "SYNTH-CERT-BYTES"\n'
+        f'client_key_data = """{fake_key_pem}"""\n'
+        '\n'
+        '[profile.mixed]\n'
+        'address = "10.10.0.6:7233"\n'
+        'namespace = "ops"\n'
+        '[profile.mixed.tls]\n'
+        f'client_cert_path = "{cert_file.as_posix()}"\n'
+        'client_key_data = "SYNTH-MIXED-KEY-BYTES"\n'
+        '\n'
+        '[profile.incomplete]\n'
+        'address = "10.10.0.7:7233"\n'
+        'namespace = "ops"\n'
+        '[profile.incomplete.tls]\n'
+        'client_cert_data = "ONLY-CERT"\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    missing_json = str(tmp_path / "no-config.json")
+    env = {"LEGENDS_TEMPORAL_CONFIG": missing_json, "TEMPORAL_CONFIG_FILE": str(toml_file)}
+
+    prof = resolve_profile(profile="inline_all", env=env, probe=lambda _a: False)
+    assert prof.tls is True
+    assert prof.tls_ca == "" and prof.tls_cert == "" and prof.tls_key == ""
+    pub = prof.public_dict()
+    assert pub["tls_ca_present"] is True
+    assert pub["tls_cert_present"] is True
+    assert pub["tls_key_present"] is True
+    assert "SYNTH-INLINE-KEY-MATERIAL" not in json.dumps(pub)
+    assert "SYNTH-CERT-BYTES" not in json.dumps(pub)
+    assert "SYNTH-CA-BYTES" not in json.dumps(pub)
+
+    captured: list[dict] = []
+
+    async def fake_connect(address, **kwargs):
+        captured.append({"address": address, **kwargs})
+        return "FAKE_CLIENT"
+
+    monkeypatch.setattr(Client, "connect", staticmethod(fake_connect))
+    assert asyncio.run(lt_client.connect(prof)) == "FAKE_CLIENT"
+    tls_cfg = captured[-1]["tls"]
+    assert isinstance(tls_cfg, TLSConfig)
+    assert tls_cfg.server_root_ca_cert == b"SYNTH-CA-BYTES"
+    assert tls_cfg.client_cert == b"SYNTH-CERT-BYTES"
+    assert tls_cfg.client_private_key == fake_key_pem.encode("utf-8")
+    assert tls_cfg.domain == "ops.internal"
+
+    # Mixed client_cert_path + client_key_data must validate and connect cleanly
+    mixed = resolve_profile(profile="mixed", env=env, probe=lambda _a: False)
+    assert mixed.tls_cert == str(cert_file)
+    assert mixed.tls_key == ""
+    assert mixed.public_dict()["tls_cert_present"] is True
+    assert mixed.public_dict()["tls_key_present"] is True
+    assert "SYNTH-MIXED-KEY-BYTES" not in json.dumps(mixed.public_dict())
+    assert asyncio.run(lt_client.connect(mixed)) == "FAKE_CLIENT"
+    tls_mixed = captured[-1]["tls"]
+    assert isinstance(tls_mixed, TLSConfig)
+    assert tls_mixed.client_cert == b"FILE-CERT-BYTES"
+    assert tls_mixed.client_private_key == b"SYNTH-MIXED-KEY-BYTES"
+
+    # Incomplete inline mTLS must raise ConfigError
+    with pytest.raises(ConfigError, match="mTLS needs both"):
+        resolve_profile(profile="incomplete", env=env, probe=lambda _a: False)
+
+    # str DataSource in ClientConfigTLS must never leak into public_dict or config show
+    str_tls = types.SimpleNamespace(
+        disabled=False,
+        server_name="str.internal",
+        server_root_ca_cert="STR-CA-PEM",
+        client_cert="STR-CERT-PEM",
+        client_private_key=fake_key_pem,
+    )
+    str_prof_raw = types.SimpleNamespace(address="10.10.0.8:7233", namespace="ops", api_key=None, tls=str_tls)
+    str_prof = config._profile_from_temporal_toml("str_prof", str_prof_raw, "temporal.toml:mem")
+    assert str_prof.tls_key == "" and str_prof.tls_cert == "" and str_prof.tls_ca == ""
+    assert "SYNTH-INLINE-KEY-MATERIAL" not in json.dumps(str_prof.public_dict())
+    assert str_prof.public_dict()["tls_key_present"] is True
+
+    # End-to-end `config show --json` with TEMPORAL_CONFIG_FILE redacts inline PEM key
+    monkeypatch.setenv("LEGENDS_TEMPORAL_CONFIG", missing_json)
+    monkeypatch.setenv("TEMPORAL_CONFIG_FILE", str(toml_file))
+    rc = cli.main(["config", "show", "--profile", "inline_all", "--json"])
+    assert rc == 0
+    raw_out = capsys.readouterr().out
+    assert "SYNTH-INLINE-KEY-MATERIAL" not in raw_out
+    shown = json.loads(raw_out)["profile"]
+    assert shown["tls"] is True
+    assert shown["tls_ca_present"] is True
+    assert shown["tls_cert_present"] is True
+    assert shown["tls_key_present"] is True
+
+    # Custom env api_key_present stays accurate in public_dict() without os.environ mutation
+    monkeypatch.delenv("TEMPORAL_API_KEY", raising=False)
+    prof_custom_env = resolve_profile(
+        env={"LEGENDS_TEMPORAL_CONFIG": missing_json, "TEMPORAL_API_KEY": "synth-env-only-key"},
+        probe=lambda _a: False,
+    )
+    assert prof_custom_env.tls is True
+    assert prof_custom_env.public_dict()["api_key_present"] is True
+    assert "synth-env-only-key" not in json.dumps(prof_custom_env.public_dict())
+
+
+def test_f03_malformed_temporal_toml_never_leaks_secrets(tmp_path, monkeypatch, capsys):
+    bad = tmp_path / "secret-bad.toml"
+    bad.write_text(
+        '[profile.default]\n'
+        'api_key = "synth-secret-token" BROKEN\n',
+        encoding="utf-8",
+    )
+    missing_json = str(tmp_path / "no-config.json")
+    env = {"LEGENDS_TEMPORAL_CONFIG": missing_json, "TEMPORAL_CONFIG_FILE": str(bad)}
+
+    with pytest.raises(ConfigError) as exc_info:
+        resolve_profile(env=env, probe=lambda _a: False)
+    msg = str(exc_info.value)
+    assert "synth-secret-token" not in msg
+    assert "|" not in msg
+
+    monkeypatch.setenv("LEGENDS_TEMPORAL_CONFIG", missing_json)
+    monkeypatch.setenv("TEMPORAL_CONFIG_FILE", str(bad))
+    rc = cli.main(["config", "show", "--json"])
+    assert rc == 2
+    out = capsys.readouterr().out
+    assert "synth-secret-token" not in out
+    parsed = json.loads(out)
+    assert parsed["ok"] is False
+    assert parsed["error"] == "USAGE"
+
+
+def test_f04_bootstrap_sanitizes_identifiers_roles_ports_symlinks_and_lf(tmp_path, monkeypatch):
+    # Newline / shell-char namespace rejected across local, compose, systemd
+    for bad_ns in ("ops\n  evil:\n    image: alpine", "ops; rm -rf /", "ops space", ""):
+        with pytest.raises(ValueError):
+            bootstrap.plan_local(PROFILE, namespace=bad_ns, dry_run=True)
+        with pytest.raises(ValueError):
+            bootstrap.plan_compose(PROFILE, namespace=bad_ns, dry_run=True)
+        bad_prof = Profile(name="t", namespace=bad_ns or "ops;id", workflow_queue="ctl", exec_queue="exe")
+        with pytest.raises(ValueError):
+            bootstrap.plan_systemd(bad_prof, dry_run=True)
+
+    # Unsafe workflow_queue and profile.name rejected
+    with pytest.raises(ValueError):
+        bootstrap.plan_compose(Profile(name="t", workflow_queue="q\nEVIL=1"), dry_run=True)
+    with pytest.raises(ValueError):
+        bootstrap.plan_systemd(Profile(name="bad name\nExecStart=/bin/sh"), dry_run=True)
+
+    # Invalid role rejected directly and via MCP
+    for bad_role in ("../../evil", "control\nExecStart=/bin/sh", "admin"):
+        with pytest.raises(ValueError):
+            bootstrap.plan_systemd(PROFILE, role=bad_role, dry_run=True)
+    resp = mcp_server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 92,
+            "method": "tools/call",
+            "params": {"name": "temporal_bootstrap_plan", "arguments": {"target": "systemd", "role": "../../evil"}},
+        },
+        PROFILE,
+    )
+    assert resp is not None and resp["result"]["isError"] is True
+
+    # Out-of-range and bool ports rejected
+    for bad_port in (0, -1, 65536, 99999, True, False):
+        with pytest.raises(ValueError):
+            bootstrap.plan_local(PROFILE, port=bad_port, dry_run=True)
+        with pytest.raises(ValueError):
+            bootstrap.plan_local(PROFILE, ui_port=bad_port, dry_run=True)
+        with pytest.raises(ValueError):
+            bootstrap.plan_compose(PROFILE, grpc_port=bad_port, dry_run=True)
+        with pytest.raises(ValueError):
+            bootstrap.plan_compose(PROFILE, ui_port=bad_port, dry_run=True)
+
+    # Written files use pure LF bytes (no CRLF even on Windows)
+    comp_dir = tmp_path / "lf-compose"
+    bootstrap.plan_compose(PROFILE, output_dir=str(comp_dir), write=True)
+    for fname in ("docker-compose.yml", ".env.example"):
+        raw = (comp_dir / fname).read_bytes()
+        assert b"\r\n" not in raw and b"\n" in raw
+
+    sysd_dir = tmp_path / "lf-systemd"
+    bootstrap.plan_systemd(PROFILE, output_dir=str(sysd_dir), role="control", write=True)
+    for fname in (
+        "legends-temporal-worker-control.service",
+        "legends-temporal-backup.service",
+        "legends-temporal-backup.timer",
+    ):
+        raw = (sysd_dir / fname).read_bytes()
+        assert b"\r\n" not in raw and b"\n" in raw
+
+    # Symlink / junction refusal on out_dir and target files
+    link_dir = tmp_path / "sym-out"
+    orig_is_link = bootstrap._is_link_or_junction
+    monkeypatch.setattr(bootstrap, "_is_link_or_junction", lambda p: p == link_dir or orig_is_link(p))
+    with pytest.raises(ValueError, match="symlink or junction"):
+        bootstrap.plan_compose(PROFILE, output_dir=str(link_dir), write=True)
+    with pytest.raises(ValueError, match="symlink or junction"):
+        bootstrap.plan_systemd(PROFILE, output_dir=str(link_dir), write=True)
+
+
+def test_f05_detect_temporal_cli_exit_code_anchored_semver_and_doctor_prerelease(monkeypatch):
+    def fake_nonzero(*_a, **_kw):
+        return types.SimpleNamespace(returncode=1, stdout="", stderr="loader error 1.15.0 failed\n")
+
+    nz = bootstrap.detect_temporal_cli(cli_path="/usr/bin/temporal", runner=fake_nonzero)
+    assert nz["found"] is True
+    assert nz["version"] is None
+    assert nz["meets_minimum"] is False
+    assert "exited with code 1" in nz["hint"]
+
+    def fake_banner(*_a, **_kw):
+        return types.SimpleNamespace(
+            returncode=0,
+            stdout="wrapper 9.9.9\ntemporal version 1.9.0 (Server 1.29.1, UI 2.34.0)\n",
+            stderr="",
+        )
+
+    banner = bootstrap.detect_temporal_cli(cli_path="/usr/bin/temporal", runner=fake_banner)
+    assert banner["version"] == "1.9.0"
+    assert banner["meets_minimum"] is False
+
+    import importlib.metadata as md
+
+    monkeypatch.setattr(md, "version", lambda _pkg: "2.0rc1")
+    checks_rc = {c["name"]: c for c in doctor.offline_checks(PROFILE, root=ROOT)}
+    assert checks_rc["temporalio_sdk"]["status"] == "FAIL"
+    assert checks_rc["temporalio_sdk"]["detail"] == "2.0rc1"
+
+    monkeypatch.setattr(md, "version", lambda _pkg: "1.38b1")
+    checks_beta = {c["name"]: c for c in doctor.offline_checks(PROFILE, root=ROOT)}
+    assert checks_beta["temporalio_sdk"]["status"] == "PASS"
+    assert checks_beta["temporalio_sdk"]["detail"] == "1.38b1"
+
+    def _raise_missing(_pkg):
+        raise md.PackageNotFoundError("temporalio")
+
+    monkeypatch.setattr(md, "version", _raise_missing)
+    checks_missing = {c["name"]: c for c in doctor.offline_checks(PROFILE, root=ROOT)}
+    assert checks_missing["temporalio_sdk"]["status"] == "FAIL"
+    assert "not installed" in checks_missing["temporalio_sdk"]["detail"]
+
+
+def test_f07_gitattributes_and_check_release_version_parity():
+    attrs = (ROOT / ".gitattributes").read_text(encoding="utf-8")
+    assert "* text=auto eol=lf" in attrs
+    assert "*.png binary" in attrs
+    assert "*.webp binary" in attrs
+
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("check_release", ROOT / "scripts" / "check_release.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.check_release(ROOT) == []
