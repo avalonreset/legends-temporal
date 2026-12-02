@@ -1,0 +1,464 @@
+{
+  "schema": "legends.routes/v1",
+  "module": "legends-temporal",
+  "version": "0.2.0",
+  "cost_model": "$0 (open-source Python SDK, CLI, and stdio MCP; no paid API calls by this module)",
+  "entrypoints": {
+    "cli": ["legends-temporal", "python -m legends_temporal"],
+    "mcp_stdio": ["legends-temporal", "mcp"]
+  },
+  "upstream_companions": {
+    "official_mcp": {
+      "repository": "temporalio/temporal-mcp",
+      "version_checked": "v0.0.8",
+      "default_mode": "read-only",
+      "write_gate": "allow_writes: true (per-profile with auth)",
+      "min_server_version": "1.28.0",
+      "notes": "Complements legends-temporal for general cluster reads and allow_writes-gated start_workflow; requires Temporal Server >= 1.28."
+    }
+  },
+  "cli_routes": [
+    {
+      "id": "cli:version",
+      "command": "version",
+      "cost": "$0",
+      "mutating": false,
+      "offline": true,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Print legends-temporal version JSON."
+    },
+    {
+      "id": "cli:agents",
+      "command": "agents",
+      "cost": "$0",
+      "mutating": false,
+      "offline": true,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Preflight configured subscription agents, models, and auth via profile.agent_ctl."
+    },
+    {
+      "id": "cli:doctor",
+      "command": "doctor",
+      "cost": "$0",
+      "mutating": false,
+      "offline": true,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Offline SDK, temporal CLI >=1.10.1, config, and knowledge-pack checks; --live adds cluster, poller, UI, and SSH probes."
+    },
+    {
+      "id": "cli:resources",
+      "command": "resources",
+      "cost": "$0",
+      "mutating": false,
+      "offline": true,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Return absolute paths to routes.json, recipe, CLI contract, knowledge pack notes, and router skill."
+    },
+    {
+      "id": "cli:config.show",
+      "command": "config show",
+      "cost": "$0",
+      "mutating": false,
+      "offline": true,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Print the resolved profile (flags, env, config.json, temporal.toml fallback, defaults) with secrets redacted."
+    },
+    {
+      "id": "cli:config.init",
+      "command": "config init",
+      "cost": "$0",
+      "mutating": true,
+      "offline": true,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Write a portable ~/.legends-temporal/config.json template (refuses to overwrite)."
+    },
+    {
+      "id": "cli:namespace.list",
+      "command": "namespace list",
+      "cost": "$0",
+      "mutating": false,
+      "offline": false,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "List namespaces with registration state and retention TTL."
+    },
+    {
+      "id": "cli:namespace.describe",
+      "command": "namespace describe",
+      "cost": "$0",
+      "mutating": false,
+      "offline": false,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Describe one namespace plus cluster name and Temporal server version."
+    },
+    {
+      "id": "cli:queue.describe",
+      "command": "queue describe",
+      "cost": "$0",
+      "mutating": false,
+      "offline": false,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Inspect live workflow and activity pollers on one or more task queues."
+    },
+    {
+      "id": "cli:schedule.list",
+      "command": "schedule list",
+      "cost": "$0",
+      "mutating": false,
+      "offline": false,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "List server-side schedules with spec, paused state, and next run time."
+    },
+    {
+      "id": "cli:schedule.describe",
+      "command": "schedule describe",
+      "cost": "$0",
+      "mutating": false,
+      "offline": false,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Describe one schedule in full (spec, policy, state, action, recent and upcoming runs)."
+    },
+    {
+      "id": "cli:schedule.create",
+      "command": "schedule create",
+      "cost": "$0",
+      "mutating": true,
+      "offline": false,
+      "dry_run": true,
+      "confirm_flag": null,
+      "summary": "Create or update one ScriptJob schedule from flags (script, code, --module, session, or spawn)."
+    },
+    {
+      "id": "cli:schedule.apply",
+      "command": "schedule apply",
+      "cost": "$0",
+      "mutating": true,
+      "offline": false,
+      "dry_run": true,
+      "confirm_flag": null,
+      "summary": "Idempotently create or update schedules from a JSON/YAML file or Python module:ATTR inventory."
+    },
+    {
+      "id": "cli:schedule.trigger",
+      "command": "schedule trigger",
+      "cost": "$0",
+      "mutating": true,
+      "offline": false,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Trigger one schedule action immediately."
+    },
+    {
+      "id": "cli:schedule.pause",
+      "command": "schedule pause",
+      "cost": "$0",
+      "mutating": true,
+      "offline": false,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Reversibly pause a schedule with an operator note."
+    },
+    {
+      "id": "cli:schedule.unpause",
+      "command": "schedule unpause",
+      "cost": "$0",
+      "mutating": true,
+      "offline": false,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Resume a paused schedule."
+    },
+    {
+      "id": "cli:schedule.delete",
+      "command": "schedule delete",
+      "cost": "$0",
+      "mutating": true,
+      "offline": false,
+      "dry_run": false,
+      "confirm_flag": "--yes",
+      "summary": "Permanently delete a schedule (requires --yes)."
+    },
+    {
+      "id": "cli:schedule.backfill",
+      "command": "schedule backfill",
+      "cost": "$0",
+      "mutating": true,
+      "offline": false,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Backfill schedule actions across an ISO-8601 time window."
+    },
+    {
+      "id": "cli:timer.in",
+      "command": "timer in",
+      "cost": "$0",
+      "mutating": true,
+      "offline": false,
+      "dry_run": true,
+      "confirm_flag": null,
+      "summary": "Schedule a one-shot durable delayed timer (30s, 15m, 2h, 3d) via Temporal start_delay."
+    },
+    {
+      "id": "cli:workflow.list",
+      "command": "workflow list",
+      "cost": "$0",
+      "mutating": false,
+      "offline": false,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "List workflow executions filtered by status, type, id prefix, or visibility query."
+    },
+    {
+      "id": "cli:workflow.describe",
+      "command": "workflow describe",
+      "cost": "$0",
+      "mutating": false,
+      "offline": false,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Describe one workflow execution."
+    },
+    {
+      "id": "cli:workflow.history",
+      "command": "workflow history",
+      "cost": "$0",
+      "mutating": false,
+      "offline": false,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Inspect workflow event history; --diagnose returns a compact failure verdict and timeline."
+    },
+    {
+      "id": "cli:workflow.start",
+      "command": "workflow start",
+      "cost": "$0",
+      "mutating": true,
+      "offline": false,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Start an arbitrary workflow execution with optional start_delay and --wait."
+    },
+    {
+      "id": "cli:workflow.signal",
+      "command": "workflow signal",
+      "cost": "$0",
+      "mutating": true,
+      "offline": false,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Send a named signal to a running workflow execution."
+    },
+    {
+      "id": "cli:workflow.query",
+      "command": "workflow query",
+      "cost": "$0",
+      "mutating": false,
+      "offline": false,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Run a read-only query against a workflow execution."
+    },
+    {
+      "id": "cli:workflow.cancel",
+      "command": "workflow cancel",
+      "cost": "$0",
+      "mutating": true,
+      "offline": false,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Request graceful cancellation of a workflow execution."
+    },
+    {
+      "id": "cli:workflow.terminate",
+      "command": "workflow terminate",
+      "cost": "$0",
+      "mutating": true,
+      "offline": false,
+      "dry_run": false,
+      "confirm_flag": "--yes",
+      "summary": "Force-terminate a workflow execution immediately (requires --yes)."
+    },
+    {
+      "id": "cli:job.list",
+      "command": "job list",
+      "cost": "$0",
+      "mutating": false,
+      "offline": true,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "List jobs from a configured Python JOBS or CANARIES inventory offline."
+    },
+    {
+      "id": "cli:job.run",
+      "command": "job run",
+      "cost": "$0",
+      "mutating": true,
+      "offline": false,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Execute one job from a Python inventory immediately as a ScriptJob workflow."
+    },
+    {
+      "id": "cli:worker",
+      "command": "worker",
+      "cost": "$0",
+      "mutating": true,
+      "offline": false,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Run a ScriptJob worker for role control, exec, or all."
+    },
+    {
+      "id": "cli:audit",
+      "command": "audit",
+      "cost": "$0",
+      "mutating": false,
+      "offline": true,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Audit schedule definitions offline (--offline) or live cluster schedules, queue pollers, secret hygiene, and drift."
+    },
+    {
+      "id": "cli:bootstrap.local",
+      "command": "bootstrap local",
+      "cost": "$0",
+      "mutating": true,
+      "offline": true,
+      "dry_run": true,
+      "confirm_flag": null,
+      "summary": "Preview or launch a SQLite-persisted local Temporal dev server (checks temporal CLI >=1.10.1)."
+    },
+    {
+      "id": "cli:bootstrap.compose",
+      "command": "bootstrap compose",
+      "cost": "$0",
+      "mutating": true,
+      "offline": true,
+      "dry_run": true,
+      "confirm_flag": null,
+      "summary": "Preview or write a hardened PostgreSQL + temporalio/server:1.32.2 + admin-tools + ui:2.58.1 Docker Compose stack."
+    },
+    {
+      "id": "cli:bootstrap.systemd",
+      "command": "bootstrap systemd",
+      "cost": "$0",
+      "mutating": true,
+      "offline": true,
+      "dry_run": true,
+      "confirm_flag": null,
+      "summary": "Preview or write Linux systemd worker and PostgreSQL pg_dump backup timer units."
+    },
+    {
+      "id": "cli:mcp",
+      "command": "mcp",
+      "cost": "$0",
+      "mutating": false,
+      "offline": true,
+      "dry_run": false,
+      "confirm_flag": null,
+      "summary": "Serve the newline-delimited stdio JSON-RPC 2.0 MCP server (9 read/preview tools + 1 confirm-gated timer tool)."
+    }
+  ],
+  "mcp_routes": [
+    {
+      "id": "mcp:temporal_doctor",
+      "tool": "temporal_doctor",
+      "cost": "$0",
+      "mutating": false,
+      "offline_capable": true,
+      "confirm_field": null,
+      "summary": "Readiness checks for the configured Temporal profile (live by default; live=false for offline)."
+    },
+    {
+      "id": "mcp:temporal_namespace_list",
+      "tool": "temporal_namespace_list",
+      "cost": "$0",
+      "mutating": false,
+      "offline_capable": false,
+      "confirm_field": null,
+      "summary": "List namespaces with state and retention."
+    },
+    {
+      "id": "mcp:temporal_queue_describe",
+      "tool": "temporal_queue_describe",
+      "cost": "$0",
+      "mutating": false,
+      "offline_capable": false,
+      "confirm_field": null,
+      "summary": "Show live workflow and activity pollers on a task queue."
+    },
+    {
+      "id": "mcp:temporal_schedule_list",
+      "tool": "temporal_schedule_list",
+      "cost": "$0",
+      "mutating": false,
+      "offline_capable": false,
+      "confirm_field": null,
+      "summary": "List schedules with spec, paused state, and next run."
+    },
+    {
+      "id": "mcp:temporal_schedule_describe",
+      "tool": "temporal_schedule_describe",
+      "cost": "$0",
+      "mutating": false,
+      "offline_capable": false,
+      "confirm_field": null,
+      "summary": "Describe one schedule in full (spec, policy, state, recent runs)."
+    },
+    {
+      "id": "mcp:temporal_workflow_list",
+      "tool": "temporal_workflow_list",
+      "cost": "$0",
+      "mutating": false,
+      "offline_capable": false,
+      "confirm_field": null,
+      "summary": "List workflow executions filtered by status, type, id_prefix, or visibility query."
+    },
+    {
+      "id": "mcp:temporal_workflow_diagnose",
+      "tool": "temporal_workflow_diagnose",
+      "cost": "$0",
+      "mutating": false,
+      "offline_capable": false,
+      "confirm_field": null,
+      "summary": "Compact failure diagnosis of one workflow run (failed activity, exit code, output tail, timeline, hint)."
+    },
+    {
+      "id": "mcp:temporal_timer_schedule",
+      "tool": "temporal_timer_schedule",
+      "cost": "$0",
+      "mutating": true,
+      "offline_capable": false,
+      "confirm_field": "confirm",
+      "summary": "Schedule a one-shot durable delayed timer; returns a read-only preview unless confirm=true."
+    },
+    {
+      "id": "mcp:temporal_schedule_audit",
+      "tool": "temporal_schedule_audit",
+      "cost": "$0",
+      "mutating": false,
+      "offline_capable": true,
+      "confirm_field": null,
+      "summary": "Audit schedule health, live task-queue pollers, secret hygiene, and optional declarative inventory drift."
+    },
+    {
+      "id": "mcp:temporal_bootstrap_plan",
+      "tool": "temporal_bootstrap_plan",
+      "cost": "$0",
+      "mutating": false,
+      "offline_capable": true,
+      "confirm_field": null,
+      "summary": "Preview local dev server, hardened Docker Compose stack, or systemd units (read-only preview)."
+    }
+  ]
+}

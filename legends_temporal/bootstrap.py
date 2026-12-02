@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,94 @@ from typing import Any
 from .config import Profile, tcp_reachable
 
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+TEMPORAL_POSTGRES_IMAGE = "postgres:16-alpine"
+TEMPORAL_SERVER_IMAGE = "temporalio/server:1.32.2"
+TEMPORAL_ADMIN_TOOLS_IMAGE = "temporalio/admin-tools:1.32.2"
+TEMPORAL_UI_IMAGE = "temporalio/ui:2.58.1"
+
+MIN_TEMPORAL_CLI_VERSION = (1, 10, 1)
+MIN_TEMPORAL_CLI_VERSION_STR = "1.10.1"
+_SEMVER_RE = re.compile(r"\bv?(\d+)\.(\d+)(?:\.(\d+))?\b")
+
+
+def parse_semver(text: str | None) -> tuple[int, int, int] | None:
+    """Extract the first major.minor[.patch] version tuple from CLI output."""
+    if not text:
+        return None
+    match = _SEMVER_RE.search(text)
+    if not match:
+        return None
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3) or 0))
+
+
+def detect_temporal_cli(
+    cli_path: str | None = None,
+    *,
+    runner: Any = subprocess.run,
+) -> dict[str, Any]:
+    """Detect optional `temporal` CLI binary and verify minimum version >= 1.10.1."""
+    resolved = shutil.which("temporal") if cli_path is None else (cli_path or None)
+    if not resolved:
+        return {
+            "found": False,
+            "path": None,
+            "version": None,
+            "meets_minimum": False,
+            "min_version": MIN_TEMPORAL_CLI_VERSION_STR,
+            "hint": (
+                f"Install Temporal CLI >= {MIN_TEMPORAL_CLI_VERSION_STR} "
+                "(includes Chrome 158+ Web UI CSP fix #4126): "
+                "`brew install temporal`, `scoop install temporal-cli`, or "
+                "https://temporal.io/setup/install-temporal-cli"
+            ),
+        }
+
+    output = ""
+    try:
+        proc = runner(
+            [resolved, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+            creationflags=NO_WINDOW,
+        )
+        output = f"{getattr(proc, 'stdout', '') or ''}\n{getattr(proc, 'stderr', '') or ''}"
+    except (OSError, subprocess.SubprocessError):
+        output = ""
+
+    parsed = parse_semver(output)
+    if parsed is None:
+        return {
+            "found": True,
+            "path": resolved,
+            "version": None,
+            "meets_minimum": False,
+            "min_version": MIN_TEMPORAL_CLI_VERSION_STR,
+            "hint": (
+                f"Could not parse `temporal --version`; ensure Temporal CLI >= {MIN_TEMPORAL_CLI_VERSION_STR} "
+                "for Chrome 158+ Web UI CSP compatibility."
+            ),
+        }
+
+    ver_str = f"{parsed[0]}.{parsed[1]}.{parsed[2]}"
+    meets = parsed >= MIN_TEMPORAL_CLI_VERSION
+    hint = None
+    if not meets:
+        hint = (
+            f"Upgrade Temporal CLI from {ver_str} to >= {MIN_TEMPORAL_CLI_VERSION_STR} "
+            "(includes Chrome 158+ Web UI CSP fix #4126): "
+            "`brew upgrade temporal` or `scoop update temporal-cli`."
+        )
+    return {
+        "found": True,
+        "path": resolved,
+        "version": ver_str,
+        "meets_minimum": meets,
+        "min_version": MIN_TEMPORAL_CLI_VERSION_STR,
+        "hint": hint,
+    }
 
 
 def plan_local(
@@ -43,7 +132,8 @@ def plan_local(
     """Plan or launch a SQLite-persisted local Temporal dev server."""
     ns = namespace or profile.namespace or "default"
     resolved_db = Path(db_path).expanduser() if db_path else (Path.home() / ".legends-temporal" / "temporal-dev.db")
-    temporal_bin = shutil.which("temporal")
+    cli_info = detect_temporal_cli()
+    temporal_bin = cli_info["path"]
     address = f"127.0.0.1:{port}"
     ui_url = f"http://127.0.0.1:{ui_port}"
     cmd = [
@@ -64,8 +154,11 @@ def plan_local(
         "ok": True,
         "target": "local",
         "dry_run": dry_run or not start,
-        "temporal_cli_found": bool(temporal_bin),
+        "temporal_cli_found": cli_info["found"],
         "temporal_cli_path": temporal_bin,
+        "temporal_cli_version": cli_info["version"],
+        "temporal_cli_min_version": cli_info["min_version"],
+        "temporal_cli_meets_minimum": cli_info["meets_minimum"],
         "address": address,
         "ui_url": ui_url,
         "namespace": ns,
@@ -75,10 +168,14 @@ def plan_local(
         "command": cmd,
         "worker_command": [sys.executable, "-m", "legends_temporal", "--address", address, "--namespace", ns, "worker", "--role", "all"],
     }
+    if cli_info["found"] and not cli_info["meets_minimum"] and cli_info["hint"]:
+        out["upgrade_hint"] = cli_info["hint"]
     if not start or dry_run:
         out["action"] = "already-running" if already_running else "would-start"
         if not temporal_bin:
-            out["install_hint"] = "Install the Temporal CLI (`brew install temporal`, `scoop install temporal-cli`, or https://temporal.io/setup/install-temporal-cli) then re-run with --start."
+            out["install_hint"] = (
+                f"{cli_info['hint']} Then re-run with --start."
+            )
         return out
 
     if already_running:
@@ -89,7 +186,10 @@ def plan_local(
             **out,
             "ok": False,
             "error": "TEMPORAL_CLI_MISSING",
-            "message": "The `temporal` CLI binary is not on PATH; install it or use `legends-temporal bootstrap compose` for Docker.",
+            "message": (
+                f"The `temporal` CLI binary (>= {MIN_TEMPORAL_CLI_VERSION_STR}) is not on PATH; "
+                "install it or use `legends-temporal bootstrap compose` for Docker."
+            ),
         }
 
     resolved_db.parent.mkdir(parents=True, exist_ok=True)
@@ -141,11 +241,20 @@ def plan_compose(
     wq = profile.workflow_queue or "legends-temporal"
     out_dir = Path(output_dir)
 
+    ns_setup_cmd = (
+        f"docker compose --profile admin run --rm temporal-admin-tools "
+        f"temporal operator namespace create --namespace {ns} --retention 30d"
+    )
     compose_yaml = f"""# Generated by legends-temporal bootstrap compose
 # Hardened self-hosted Temporal stack: gRPC and UI bind strictly to {bind_ip} (never 0.0.0.0).
+# - Server {TEMPORAL_SERVER_IMAGE} meets the >=1.28 server floor required by official temporalio/temporal-mcp.
+# - UI {TEMPORAL_UI_IMAGE} includes the Chrome 158+ CSP fix (#4126).
+# - temporal-schema-setup runs idempotent temporal-sql-tool migrations via {TEMPORAL_ADMIN_TOOLS_IMAGE}.
+# - First-time namespace registration (run once after `docker compose up -d`):
+#     {ns_setup_cmd}
 services:
   temporal-postgres:
-    image: postgres:16-alpine
+    image: {TEMPORAL_POSTGRES_IMAGE}
     container_name: legends-temporal-postgres
     restart: unless-stopped
     environment:
@@ -160,26 +269,53 @@ services:
       timeout: 5s
       retries: 10
 
-  temporal-server:
-    image: temporalio/auto-setup:1.26.2
-    container_name: legends-temporal-server
-    restart: unless-stopped
+  temporal-schema-setup:
+    image: {TEMPORAL_ADMIN_TOOLS_IMAGE}
+    container_name: legends-temporal-schema-setup
+    restart: "no"
     depends_on:
       temporal-postgres:
         condition: service_healthy
+    environment:
+      POSTGRES_USER: ${{TEMPORAL_PG_USER:-temporal}}
+      SQL_PASSWORD: ${{TEMPORAL_PG_PASSWORD:?Set TEMPORAL_PG_PASSWORD in .env}}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        temporal-sql-tool --plugin postgres12 --ep temporal-postgres -p 5432 -u "$$POSTGRES_USER" --db temporal create-database || true
+        temporal-sql-tool --plugin postgres12 --ep temporal-postgres -p 5432 -u "$$POSTGRES_USER" --db temporal setup-schema -v 0.0 || true
+        temporal-sql-tool --plugin postgres12 --ep temporal-postgres -p 5432 -u "$$POSTGRES_USER" --db temporal update-schema -d /etc/temporal/schema/postgresql/v12/temporal/versioned
+        temporal-sql-tool --plugin postgres12 --ep temporal-postgres -p 5432 -u "$$POSTGRES_USER" --db temporal_visibility create-database || true
+        temporal-sql-tool --plugin postgres12 --ep temporal-postgres -p 5432 -u "$$POSTGRES_USER" --db temporal_visibility setup-schema -v 0.0 || true
+        temporal-sql-tool --plugin postgres12 --ep temporal-postgres -p 5432 -u "$$POSTGRES_USER" --db temporal_visibility update-schema -d /etc/temporal/schema/postgresql/v12/visibility/versioned
+
+  temporal-server:
+    image: {TEMPORAL_SERVER_IMAGE}
+    container_name: legends-temporal-server
+    restart: unless-stopped
+    depends_on:
+      temporal-schema-setup:
+        condition: service_completed_successfully
     environment:
       DB: postgres12
       DB_PORT: "5432"
       POSTGRES_USER: ${{TEMPORAL_PG_USER:-temporal}}
       POSTGRES_PWD: ${{TEMPORAL_PG_PASSWORD:?Set TEMPORAL_PG_PASSWORD in .env}}
       POSTGRES_SEEDS: temporal-postgres
-      DEFAULT_NAMESPACE: {ns}
-      DEFAULT_NAMESPACE_RETENTION: 30d
     ports:
       - "{bind_ip}:{grpc_port}:7233"
 
+  temporal-admin-tools:
+    image: {TEMPORAL_ADMIN_TOOLS_IMAGE}
+    container_name: legends-temporal-admin-tools
+    profiles: ["admin"]
+    depends_on:
+      - temporal-server
+    environment:
+      TEMPORAL_ADDRESS: temporal-server:7233
+
   temporal-ui:
-    image: temporalio/ui:2.34.0
+    image: {TEMPORAL_UI_IMAGE}
     container_name: legends-temporal-ui
     restart: unless-stopped
     depends_on:
@@ -219,6 +355,13 @@ LEGENDS_TEMPORAL_WORKFLOW_QUEUE={wq}
         "ui_url": f"http://{bind_ip}:{ui_port}",
         "namespace": ns,
         "output_dir": str(out_dir),
+        "images": {
+            "postgres": TEMPORAL_POSTGRES_IMAGE,
+            "server": TEMPORAL_SERVER_IMAGE,
+            "admin_tools": TEMPORAL_ADMIN_TOOLS_IMAGE,
+            "ui": TEMPORAL_UI_IMAGE,
+        },
+        "namespace_setup_command": ns_setup_cmd,
         "files": files,
     }
 

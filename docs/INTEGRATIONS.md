@@ -32,8 +32,21 @@ Add `"--profile", "NAME"` to `args` to pin a profile. Tools:
 | `temporal_workflow_list` | Executions filtered by status, type, id prefix or raw query |
 | `temporal_workflow_diagnose` | History verdict for one execution |
 | `temporal_timer_schedule` | One-shot job; returns a preview unless `confirm: true` |
+| `temporal_schedule_audit` | Audit live or offline schedules, task-queue pollers, secrets, and drift |
+| `temporal_bootstrap_plan` | Read-only preview of local dev server, Docker Compose stack, or systemd units |
 
-Only `temporal_timer_schedule` can change anything, and only with `confirm`.
+Only `temporal_timer_schedule` can change anything, and only with `confirm: true`. See `routes.json` at the repository root for machine-readable `$0` and mutation tags across every CLI command and MCP tool.
+
+## Official `temporalio/temporal-mcp` (v0.0.8)
+
+Temporal publishes an official MCP server (`temporalio/temporal-mcp`, verified at `v0.0.8`) that can run side-by-side with `legends-temporal mcp` and the CLI:
+
+- **Read-only by default:** exposes workflow and cluster inspection tools without mutation authority.
+- **Write gate (`allow_writes: true`):** starting workflows (`start_workflow`) is disabled unless `allow_writes: true` is explicitly configured per profile alongside authentication.
+- **Server compatibility:** requires self-hosted Temporal Server `1.28+` (supported out of the box by `legends-temporal bootstrap compose` on `temporalio/server:1.32.2`) or Temporal Cloud (including `tls_server_name` for PrivateLink targets).
+- **Shared `temporal.toml` profiles:** `legends-temporal` optionally discovers official `temporal.toml` envconfig profiles (`TEMPORAL_CONFIG_FILE` or standard OS path via `temporalio.envconfig.ClientConfig`) whenever no `~/.legends-temporal/config.json` house profile is selected or detected.
+
+Use `legends-temporal` for schedules, `--module` jobs, one-shot `start_delay` timers, `ScriptJob` workers, poller/drift `audit`, cluster `bootstrap`, and `--diagnose` verdicts; add `temporalio/temporal-mcp` if your agent also wants upstream Temporal MCP read/start tools.
 
 ## Agent session turns (AgentJob)
 

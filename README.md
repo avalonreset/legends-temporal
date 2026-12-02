@@ -90,7 +90,7 @@ When you speak in plain english and let your coding agent operate a scheduler, y
 - **Look before anything changes.** Schedule creation, batch inventory application, one-shot timers, and cluster bootstrap blueprints all preview their exact wire payload or generated files first (`--dry-run`), while schedule deletion and workflow termination require explicit `--yes` confirmation.
 - **Keep secrets out of history.** Temporal Cloud API keys (`api_key_env`), webhook targets (`--webhook-env`), and notification keys are referenced by environment variable name or local worker file path so secret values never enter workflow inputs, event history, or `config show` output.
 - **Catch orphaned queues and drift early.** `legends-temporal audit` verifies cron expressions, IANA timezones, overlap pile-up risks (`timeout_s >= interval_s`), and argument secret hygiene offline, or connects to your live cluster to flag any schedule targeting a `workflow_queue` or `exec_queue` with zero live pollers alongside a three-way drift comparison (`in_sync`, `missing_on_server`, `untracked_on_server`, `spec_drifted`).
-- **Bootstrap without traps.** Running `temporal server start-dev` by hand defaults to in-memory storage and wipes every schedule when the process stops. `legends-temporal bootstrap local` enforces `--db-filename` SQLite persistence out of the box, while `legends-temporal bootstrap compose` generates a hardened PostgreSQL + Temporal + UI Docker Compose stack bound strictly to `127.0.0.1` or a private Tailscale IP (refusing `0.0.0.0` so unauthenticated gRPC is never exposed to the public internet).
+- **Bootstrap without traps.** Running `temporal server start-dev` by hand defaults to in-memory storage and wipes every schedule when the process stops. `legends-temporal bootstrap local` enforces `--db-filename` SQLite persistence out of the box and checks that any installed `temporal` CLI meets the Chrome 158+ Web UI CSP floor, while `legends-temporal bootstrap compose` generates a hardened PostgreSQL + `temporalio/server` + `temporalio/admin-tools` schema-setup + Chrome 158+-safe `temporalio/ui` Docker Compose stack bound strictly to `127.0.0.1` or a private Tailscale IP (refusing `0.0.0.0` so unauthenticated gRPC is never exposed to the public internet).
 
 ---
 
@@ -105,9 +105,9 @@ Everything you need to run `legends-temporal` through your coding agent is in th
 
 | Surface | `legends-temporal` Command | What It Operates & Verifies |
 | :--- | :--- | :--- |
-| **Offline & Live Doctor** | `doctor`, `doctor --live` | Verifies Python 3.11+, `temporalio` SDK, resolved profile config, and knowledge-pack schema offline (`doctor`), or probes live gRPC connectivity, namespace state, task-queue pollers, optional Web UI HTTP status, and SSH `systemctl is-active` units (`doctor --live`). |
+| **Offline & Live Doctor** | `doctor`, `doctor --live` | Verifies Python 3.11+, bounded `temporalio` SDK (`<2`), optional `temporal` CLI minimum version for local Web UI compatibility, resolved profile config, and knowledge-pack schema offline (`doctor`), or probes live gRPC connectivity, namespace state, task-queue pollers, optional Web UI HTTP status, and SSH `systemctl is-active` units (`doctor --live`). |
 | **Schedule & Poller Auditor** | `audit [--file ...] [--offline]` | Offline validation of cron/interval syntax, IANA timezones, overlap pile-up risks, and secret/shell-sleep argument leaks (`--offline`), or live cluster cross-check flagging schedules whose `workflow_queue` or `exec_queue` has `0` live pollers, paused schedules, missed catchup windows, and 3-way inventory drift (`in_sync`, `missing_on_server`, `untracked_on_server`, `spec_drifted`). |
-| **Cluster & Worker Bootstrap** | `bootstrap local\|compose\|systemd` | Previews or launches a SQLite-persisted local Temporal dev server (`--db-filename` enforced so schedules survive restarts), generates a hardened self-hosted PostgreSQL + Temporal + UI Docker Compose stack bound strictly to `127.0.0.1` or a private IP (refusing `0.0.0.0`), or writes Linux `systemd` worker and daily `pg_dump` backup units. |
+| **Cluster & Worker Bootstrap** | `bootstrap local\|compose\|systemd` | Previews or launches a SQLite-persisted local Temporal dev server (`--db-filename` enforced and `temporal` CLI minimum version checked), generates a hardened self-hosted PostgreSQL + `temporalio/server` + `temporalio/admin-tools` schema setup + Chrome 158+-safe `temporalio/ui` Docker Compose stack bound strictly to `127.0.0.1` or a private IP (refusing `0.0.0.0`), or writes Linux `systemd` worker and daily `pg_dump` backup units. |
 | **Schedules Lifecycle (`--module`)** | `schedule list\|describe\|create\|apply\|trigger\|pause\|unpause\|backfill\|delete` | Full server-side schedule lifecycle from CLI flags (including `--module <legends-module>` to schedule any installed `cto-legends` tool), JSON/YAML files (`examples/jobs.example.json`), or existing Python `module:ATTR` inventories with `--dry-run` previews, IANA timezones, jitter, overlap policies, `12h` catchup windows, and `--yes` delete guards. |
 | **One-Shot Durable Timers** | `timer in <delay>` | Delayed execution (`30s`, `15m`, `2h`, `3d`, `1h30m`) built on Temporal `start_delay` across `--script`, `--code`, `--module <legends-module>`, `--command`, `--webhook-env`, and `--session` / `--spawn`, with `--dry-run` and `--wait`. |
 | **Workflow Control & `--diagnose`** | `workflow list\|describe\|history [--diagnose]\|start\|signal\|query\|cancel\|terminate` | Builds SQL-like visibility queries (`--status`, `--type`, `--id-prefix`, `--query`), controls running executions, and reduces raw protobuf event histories into compact JSON verdicts (`workflow history <id> --diagnose`). |
@@ -160,7 +160,7 @@ cto-legends run legends-temporal -- doctor
 
 ### Standalone install
 
-Requires Python 3.11 or newer on Windows, macOS, or Linux with `temporalio>=1.8`. Install the optional `[yaml]` extra if you load YAML schedule files.
+Requires Python 3.11 or newer on Windows, macOS, or Linux with `temporalio>=1.8,<2`. Install the optional `[yaml]` extra if you load YAML schedule files.
 
 ```sh
 git clone https://github.com/avalonreset/legends-temporal.git
@@ -170,7 +170,7 @@ legends-temporal doctor
 legends-temporal resources
 ```
 
-### Stdio MCP server (`legends-temporal mcp`)
+### Stdio MCP server (`legends-temporal mcp`) and official `temporalio/temporal-mcp`
 
 `legends-temporal mcp` exposes read-only cluster inspection, schedule/drift audit, and bootstrap preview tools plus a confirm-gated timer tool over newline-delimited stdio JSON-RPC 2.0:
 
@@ -185,15 +185,18 @@ legends-temporal resources
 }
 ```
 
-Tools: `temporal_doctor`, `temporal_namespace_list`, `temporal_queue_describe`, `temporal_schedule_list`, `temporal_schedule_describe`, `temporal_workflow_list`, `temporal_workflow_diagnose`, `temporal_timer_schedule` (returns a preview unless `confirm: true` is passed), `temporal_schedule_audit`, and `temporal_bootstrap_plan`. See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
+Tools: `temporal_doctor`, `temporal_namespace_list`, `temporal_queue_describe`, `temporal_schedule_list`, `temporal_schedule_describe`, `temporal_workflow_list`, `temporal_workflow_diagnose`, `temporal_timer_schedule` (returns a preview unless `confirm: true` is passed), `temporal_schedule_audit`, and `temporal_bootstrap_plan`. Machine-readable route cost (`$0`) and mutation metadata live in [routes.json](routes.json).
+
+You can also pair `legends-temporal` with Temporal's official `temporalio/temporal-mcp` server: it is read-only by default, requires an explicit per-profile `allow_writes: true` gate (with auth) to expose `start_workflow`, and requires a self-hosted Temporal Server `1.28+` floor (satisfied by `legends-temporal bootstrap compose`) or Temporal Cloud. See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) and [docs/AGENT-RECIPE.md](docs/AGENT-RECIPE.md).
 
 ### Profile resolution precedence
 
 1. CLI flags (`--address`, `--namespace`)
-2. Environment variables (`TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE`, `TEMPORAL_API_KEY`, `TEMPORAL_TLS_CERT`, `TEMPORAL_TLS_KEY`, `TEMPORAL_TLS_CA`)
+2. Environment variables (`TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE`, `TEMPORAL_API_KEY`, `TEMPORAL_TLS_CERT`, `TEMPORAL_TLS_KEY`, `TEMPORAL_TLS_CA`, `TEMPORAL_TLS_SERVER_NAME`, `TEMPORAL_TLS`)
 3. Selected profile in `~/.legends-temporal/config.json` (`--profile`, `LEGENDS_TEMPORAL_PROFILE`, or `default_profile`)
-4. First profile with `"detect": true` whose address answers a TCP probe
-5. Portable defaults (`localhost:7233`, namespace `default`, queues `legends-temporal`, timezone `UTC`, `stdout` notices)
+4. First profile in `~/.legends-temporal/config.json` with `"detect": true` whose address answers a TCP probe
+5. Optional official `temporal.toml` envconfig profile (`TEMPORAL_CONFIG_FILE` or standard OS path via `temporalio.envconfig.ClientConfig`) when no `config.json` profile matched
+6. Portable defaults (`localhost:7233`, namespace `default`, queues `legends-temporal`, timezone `UTC`, `stdout` notices)
 
 See [docs/ONBOARDING.md](docs/ONBOARDING.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -216,7 +219,8 @@ Source checkouts and wheel installs ship a Temporal operational knowledge librar
 
 | Location | Purpose |
 | :--- | :--- |
-| `legends_temporal/` | Python 3.11+ CLI, gRPC client, config resolver, `ScriptJob` runtime/worker, schedules, timers, diagnosis, auditor, bootstrapper, stdio MCP server, and fleet update gate |
+| `legends_temporal/` | Python 3.11+ CLI, gRPC client, config resolver (JSON + optional `temporal.toml`), `ScriptJob` runtime/worker, schedules, timers, diagnosis, auditor, bootstrapper, stdio MCP server, and fleet update gate |
+| `routes.json` | Machine-readable catalog of every CLI command and stdio MCP tool with `$0` cost and mutation tags ([routes.json](routes.json)) |
 | `docs/` | Canonical [agent recipe](docs/AGENT-RECIPE.md), [CLI contract](docs/CLI-CONTRACT.json), [architecture](docs/ARCHITECTURE.md), [onboarding](docs/ONBOARDING.md), [integrations](docs/INTEGRATIONS.md), [troubleshooting](docs/TROUBLESHOOTING.md), [live canary](docs/LIVE-CANARY.md), and [release verification](docs/RELEASE.md) |
 | `knowledge/temporal/` | `legends.knowledge-pack/v1` Temporal operational pack ([knowledge/temporal/pack.json](knowledge/temporal/pack.json)) |
 | `examples/` | Declarative JSON schedule inventory example ([examples/jobs.example.json](examples/jobs.example.json)) |

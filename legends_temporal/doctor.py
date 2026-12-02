@@ -3,19 +3,19 @@
 from __future__ import annotations
 
 import json
-import shutil
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .bootstrap import detect_temporal_cli
 from .client import LegendsTemporalError, cluster_safe, connect, ssh_systemd, ui_status
 from .config import Profile, config_path
 
 ROOT = Path(__file__).resolve().parent.parent
 REQUIRED_RESOURCES = (
-    "docs/AGENT-RECIPE.md", "docs/CLI-CONTRACT.json", "docs/KNOWLEDGE-PACK.md",
+    "routes.json", "docs/AGENT-RECIPE.md", "docs/CLI-CONTRACT.json", "docs/KNOWLEDGE-PACK.md",
     "knowledge/temporal/pack.json", "skills/cto-legends/SKILL.md",
 )
 KNOWLEDGE_NOTES = (
@@ -25,6 +25,7 @@ KNOWLEDGE_NOTES = (
     "07-why-not-cron-or-built-in-agent-schedulers.md",
 )
 MIN_SDK = (1, 8)
+MAX_SDK_EXCLUSIVE = (2, 0)
 
 
 def _check(name: str, status: str, detail: Any) -> dict[str, Any]:
@@ -46,12 +47,31 @@ def offline_checks(profile: Profile, config: str | None = None, root: Path = ROO
         import importlib.metadata as md
         ver = md.version("temporalio")
         parts = tuple(int(x) for x in ver.split(".")[:2])
-        checks.append(_check("temporalio_sdk", "PASS" if parts >= MIN_SDK else "FAIL", ver))
+        sdk_ok = MIN_SDK <= parts < MAX_SDK_EXCLUSIVE
+        checks.append(_check("temporalio_sdk", "PASS" if sdk_ok else "FAIL", ver))
     except Exception:  # noqa: BLE001
-        checks.append(_check("temporalio_sdk", "FAIL", "not installed: python -m pip install temporalio"))
-    cli = shutil.which("temporal")
-    checks.append(_check("temporal_cli", "PASS" if cli else "WARN",
-                         cli or "optional `temporal` CLI not on PATH (not required by this module)"))
+        checks.append(_check("temporalio_sdk", "FAIL", "not installed: python -m pip install 'temporalio>=1.8,<2'"))
+    cli_info = detect_temporal_cli()
+    if cli_info["found"] and cli_info["meets_minimum"]:
+        checks.append(_check("temporal_cli", "PASS", {
+            "path": cli_info["path"],
+            "version": cli_info["version"],
+            "min_version": cli_info["min_version"],
+        }))
+    elif cli_info["found"]:
+        checks.append(_check("temporal_cli", "WARN", {
+            "path": cli_info["path"],
+            "version": cli_info["version"],
+            "min_version": cli_info["min_version"],
+            "hint": cli_info["hint"],
+        }))
+    else:
+        checks.append(_check(
+            "temporal_cli",
+            "WARN",
+            f"optional `temporal` CLI >= {cli_info['min_version']} not on PATH "
+            "(not required by this module; needed for `bootstrap local` with Chrome 158+ Web UI)",
+        ))
     cpath = config_path(config)
     checks.append(_check("config", "PASS", {"path": str(cpath), "exists": cpath.exists(),
                                             "profile": profile.name, "source": profile.source,

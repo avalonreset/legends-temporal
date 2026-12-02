@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0 (2026-12-02)
+
+- Upgrade `legends-temporal bootstrap compose` from stale `temporalio/auto-setup:1.26.2` and `temporalio/ui:2.34.0` to `temporalio/server:1.32.2`, `temporalio/admin-tools:1.32.2` (with an idempotent `temporal-schema-setup` init service and `temporal-admin-tools` namespace command), and `temporalio/ui:2.58.1` (includes Chrome 158+ Web UI CSP fix `#4126` and meets the Temporal Server `>=1.28` floor required by official `temporalio/temporal-mcp`).
+- Add `temporal` CLI minimum version detection (`>=1.10.1` for Chrome 158+ Web UI compatibility) with upgrade/install hints in `legends-temporal doctor` and `legends-temporal bootstrap local`.
+- Cap Python SDK dependency to `temporalio>=1.8,<2` in `pyproject.toml`, enforce the `<2` major ceiling in `doctor`, and verify compatibility on `temporalio 1.37.0` (in addition to `1.36.1`).
+- Add optional official `temporal.toml` envconfig profile discovery in `legends_temporal.config` via `temporalio.envconfig.ClientConfig` (`TEMPORAL_CONFIG_FILE` / `TEMPORAL_PROFILE`) as a non-breaking fallback below `~/.legends-temporal/config.json` house profiles and `TEMPORAL_*` environment variables, keeping inline API keys out of `config show` output.
+- Add machine-readable `routes.json` at the repository root covering all 35 CLI commands and 10 stdio MCP tools with `$0` cost and mutation metadata.
+- Add hermetic time-skipping tests using `WorkflowEnvironment.start_time_skipping` alongside unit tests for bootstrap image pins, CLI version detection, `temporal.toml` fallback precedence, and `routes.json` parity.
+- Refresh `docs/AGENT-RECIPE.md`, `docs/INTEGRATIONS.md`, `README.md`, and `CITATION.cff` to document official `temporalio/temporal-mcp v0.0.8` (read-only default, `allow_writes: true` gate, `1.28+` server floor) alongside `legends-temporal`'s built-in stdio MCP and CLI, and sync the vendored `cto-legends` router skill pin (`ff90a8bd2348`).
+
 ## 0.1.2 (2026-11-22)
 
 - Sync vendored `cto-legends` router skill pin (`69ddc4f68faa`), enforce LF line endings via `.gitattributes`, and standardize release artifact checksums.

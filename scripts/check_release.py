@@ -35,6 +35,7 @@ REQUIRED_FILES = [
     "THIRD_PARTY_NOTICES.md",
     "VERSION",
     "pyproject.toml",
+    "routes.json",
     "setup.py",
     "assets/banner.png",
     "assets/banner.webp",
@@ -190,6 +191,8 @@ def check_release(root: Path = ROOT) -> list[str]:
     init_ver = m_init.group(1) if m_init else None
     contract = json.loads((root / "docs" / "CLI-CONTRACT.json").read_text(encoding="utf-8"))
     contract_ver = contract.get("version")
+    routes = json.loads((root / "routes.json").read_text(encoding="utf-8")) if (root / "routes.json").is_file() else {}
+    routes_ver = routes.get("version")
     pack = json.loads((root / "knowledge" / "temporal" / "pack.json").read_text(encoding="utf-8"))
     pack_ver = pack.get("version")
     cff_text = (root / "CITATION.cff").read_text(encoding="utf-8") if (root / "CITATION.cff").is_file() else ""
@@ -198,7 +201,7 @@ def check_release(root: Path = ROOT) -> list[str]:
     changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
     m_chg = re.search(r"^#{1,3}\s+\[?v?(\d+\.\d+\.\d+)\]?", changelog, re.M)
     chg_ver = m_chg.group(1) if m_chg else None
-    vers = {ver_file, py_ver, init_ver, contract_ver, pack_ver, cff_ver, chg_ver}
+    vers = {ver_file, py_ver, init_ver, contract_ver, routes_ver, pack_ver, cff_ver, chg_ver}
     if None in vers or len(vers) != 1:
         issues.append(f"Version mismatch across metadata files: {vers}")
 

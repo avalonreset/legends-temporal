@@ -6,9 +6,14 @@ Precedence (highest first):
   2. Environment (TEMPORAL_ADDRESS, TEMPORAL_NAMESPACE, TEMPORAL_TLS_*)
   3. Selected profile from the config file (--profile, LEGENDS_TEMPORAL_PROFILE,
      or the file's "default_profile")
-  4. Auto-detected profile: the first profile with "detect": true whose address
-     answers a TCP probe (only when no profile was selected explicitly)
-  5. Portable defaults (localhost:7233, namespace "default")
+  4. Auto-detected profile from the config file: the first profile with
+     "detect": true whose address answers a TCP probe (only when no profile
+     was selected explicitly)
+  5. Optional official `temporal.toml` envconfig profile discovered via
+     `temporalio.envconfig.ClientConfig` (`TEMPORAL_CONFIG_FILE` or standard
+     Temporal config path; profile selected by --profile, TEMPORAL_PROFILE, or
+     "default") when no config.json profile matched
+  6. Portable defaults (localhost:7233, namespace "default")
 
 Config file: --config, LEGENDS_TEMPORAL_CONFIG, or ~/.legends-temporal/config.json.
 No user-specific paths, hosts or secrets live in this module.
@@ -18,12 +23,15 @@ from __future__ import annotations
 import json
 import os
 import socket
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 ENV_CONFIG = "LEGENDS_TEMPORAL_CONFIG"
 ENV_PROFILE = "LEGENDS_TEMPORAL_PROFILE"
+ENV_TEMPORAL_CONFIG_FILE = "TEMPORAL_CONFIG_FILE"
+ENV_TEMPORAL_PROFILE = "TEMPORAL_PROFILE"
 DEFAULT_CONFIG_PATH = Path.home() / ".legends-temporal" / "config.json"
 
 
@@ -86,7 +94,10 @@ class Profile:
 
     def api_key(self) -> str | None:
         val = os.environ.get(self.api_key_env or "", "")
-        return val or None
+        if val:
+            return val
+        inline = getattr(self, "_inline_api_key", None)
+        return str(inline) if inline else None
 
     def public_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -161,6 +172,66 @@ def tcp_reachable(address: str, timeout: float = 1.5) -> bool:
         return False
 
 
+def load_temporal_toml_profiles(
+    env: Mapping[str, str] | None = None,
+    config_file: str | Path | None = None,
+) -> tuple[dict[str, Any], str]:
+    """Optionally discover profiles from official `temporal.toml` via `temporalio.envconfig.ClientConfig`.
+
+    Returns `(profiles_map, source_label)`. Falls back to `({}, "temporal.toml")` if
+    `temporalio.envconfig` is unavailable or no config file is present.
+    """
+    env_map = dict(os.environ if env is None else env)
+    explicit_file = str(config_file) if config_file else env_map.get(ENV_TEMPORAL_CONFIG_FILE, "")
+    source = f"temporal.toml:{explicit_file}" if explicit_file else "temporal.toml"
+    try:
+        from temporalio.envconfig import ClientConfig
+    except ImportError:
+        return {}, source
+
+    try:
+        if config_file:
+            cfg = ClientConfig.load(config_source=Path(config_file).expanduser())
+        else:
+            cfg = ClientConfig.load(override_env_vars=env_map)
+    except Exception as exc:  # noqa: BLE001
+        if explicit_file:
+            raise ConfigError(f"temporal.toml config {explicit_file} could not be loaded: {exc}") from exc
+        return {}, source
+
+    return dict(getattr(cfg, "profiles", None) or {}), source
+
+
+def _profile_from_temporal_toml(name: str, cfg_prof: Any, source: str) -> Profile:
+    """Translate a `temporalio.envconfig.ClientConfigProfile` into a `Profile` without leaking secrets."""
+    prof = Profile(
+        name=name,
+        address=getattr(cfg_prof, "address", None) or "localhost:7233",
+        namespace=getattr(cfg_prof, "namespace", None) or "default",
+        source=source,
+    )
+    api_key = getattr(cfg_prof, "api_key", None)
+    if api_key:
+        prof._inline_api_key = str(api_key)  # type: ignore[attr-defined]
+        prof.tls = True
+    tls = getattr(cfg_prof, "tls", None)
+    if tls is not None:
+        if getattr(tls, "disabled", None) is True:
+            prof.tls = False
+        else:
+            prof.tls = True
+            if getattr(tls, "server_name", None):
+                prof.tls_server_name = str(tls.server_name)
+            if isinstance(getattr(tls, "server_root_ca_cert", None), (str, Path)):
+                prof.tls_ca = str(tls.server_root_ca_cert)
+            if isinstance(getattr(tls, "client_cert", None), (str, Path)):
+                prof.tls_cert = str(tls.client_cert)
+            if isinstance(getattr(tls, "client_private_key", None), (str, Path)):
+                prof.tls_key = str(tls.client_private_key)
+    validate_profile(prof)
+    return prof
+
+
 def resolve_profile(
     profile: str | None = None,
     config: str | None = None,
@@ -176,15 +247,29 @@ def resolve_profile(
     wanted = profile or env.get(ENV_PROFILE) or data.get("default_profile")
 
     if wanted:
-        if wanted not in profiles:
-            raise ConfigError(f"profile '{wanted}' not found in {path}")
-        prof = profile_from_dict(wanted, profiles[wanted], f"config:{path}")
+        if wanted in profiles:
+            prof = profile_from_dict(wanted, profiles[wanted], f"config:{path}")
+        else:
+            toml_profiles, toml_source = load_temporal_toml_profiles(env)
+            if wanted in toml_profiles:
+                prof = _profile_from_temporal_toml(wanted, toml_profiles[wanted], toml_source)
+            else:
+                raise ConfigError(f"profile '{wanted}' not found in {path}")
     else:
-        prof = Profile()
+        prof = None
         for name, raw in profiles.items():
             if isinstance(raw, dict) and raw.get("detect") and raw.get("address") and probe(raw["address"]):
                 prof = profile_from_dict(name, raw, f"detected:{path}")
                 break
+        if prof is None:
+            toml_profiles, toml_source = load_temporal_toml_profiles(env)
+            toml_wanted = env.get(ENV_TEMPORAL_PROFILE) or "default"
+            if toml_wanted in toml_profiles:
+                prof = _profile_from_temporal_toml(toml_wanted, toml_profiles[toml_wanted], toml_source)
+            elif env.get(ENV_TEMPORAL_PROFILE) and (toml_profiles or env.get(ENV_TEMPORAL_CONFIG_FILE)):
+                raise ConfigError(f"profile '{toml_wanted}' not found in {toml_source}")
+            else:
+                prof = Profile()
 
     if env.get("TEMPORAL_ADDRESS"):
         prof.address = env["TEMPORAL_ADDRESS"]

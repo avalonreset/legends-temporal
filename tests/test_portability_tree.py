@@ -12,7 +12,7 @@ from legends_temporal import doctor
 ROOT = Path(__file__).resolve().parents[1]
 
 REQUIRED = [
-    "README.md", "AGENTS.md", "CHANGELOG.md", "LICENSE", "pyproject.toml", ".legends-module",
+    "README.md", "AGENTS.md", "CHANGELOG.md", "LICENSE", "pyproject.toml", "routes.json", ".legends-module",
     "docs/AGENT-RECIPE.md", "docs/ONBOARDING.md", "docs/ARCHITECTURE.md", "docs/CLI-CONTRACT.json",
     "docs/KNOWLEDGE-PACK.md", "docs/INTEGRATIONS.md", "docs/TROUBLESHOOTING.md", "docs/LIVE-CANARY.md",
     "knowledge/temporal/pack.json", "skills/cto-legends/SKILL.md", "examples/jobs.example.json",
@@ -47,8 +47,10 @@ def test_package_modules_exist():
 def test_version_matches_pyproject_and_contract():
     meta = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     contract = json.loads((ROOT / "docs/CLI-CONTRACT.json").read_text(encoding="utf-8"))
+    routes = json.loads((ROOT / "routes.json").read_text(encoding="utf-8"))
     assert meta["project"]["name"] == "legends-temporal"
-    assert meta["project"]["version"] == legends_temporal.__version__ == contract["version"] == "0.1.2"
+    assert meta["project"]["version"] == legends_temporal.__version__ == contract["version"] == routes["version"] == "0.2.0"
+    assert "temporalio>=1.8,<2" in meta["project"]["dependencies"]
     assert meta["project"]["scripts"]["legends-temporal"] == "legends_temporal.cli:main"
     assert (ROOT / ".legends-module").read_text(encoding="utf-8").strip().startswith("legends-temporal")
 
