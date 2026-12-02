@@ -14,7 +14,7 @@ def _poller(p: Any, now: datetime) -> dict[str, Any]:
     last = iso(p.last_access_time)
     age = None
     if p.last_access_time and p.last_access_time.seconds:
-        age = round(now.timestamp() - (p.last_access_time.seconds + p.last_access_time.nanos / 1e9), 1)
+        age = max(0.0, round(now.timestamp() - (p.last_access_time.seconds + p.last_access_time.nanos / 1e9), 1))
     return {"identity": p.identity, "last_access_time": last, "age_s": age,
             "rate_per_second": round(p.rate_per_second, 3), "live": age is not None and age <= STALE_POLLER_S}
 

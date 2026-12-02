@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import builtins
 import json
+import math
 import types
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
 import legends_temporal
-from legends_temporal import bootstrap, config, doctor, mcp_server
+from legends_temporal import bootstrap, cli, config, doctor, mcp_server, queues
 from legends_temporal.config import ConfigError, Profile, resolve_profile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -282,3 +284,151 @@ def test_routes_json_covers_all_cli_and_mcp_surfaces():
     assert official["default_mode"] == "read-only"
     assert "allow_writes: true" in official["write_gate"]
     assert official["min_server_version"] == "1.28.0"
+
+
+# ---------------- bootstrap bind_ip, API-key TLS, and poller skew regressions ----------------
+
+@pytest.mark.parametrize(
+    "bad_ip",
+    [
+        "0.0.0.0",
+        " 0.0.0.0 ",
+        "::",
+        "[::]",
+        " [ :: ] ",
+        "::ffff:0.0.0.0",
+        "",
+        "   ",
+        "[]",
+        "not-an-ip",
+        "[::1",
+    ],
+)
+def test_bootstrap_compose_rejects_unspecified_blank_and_invalid_bind_ips(bad_ip):
+    with pytest.raises(ValueError):
+        bootstrap.plan_compose(PROFILE, bind_ip=bad_ip, dry_run=True)
+
+
+def test_bootstrap_compose_cli_rejects_ipv6_wildcard(capsys):
+    rc = cli.main(["bootstrap", "compose", "--bind-ip", "::", "--dry-run", "--json"])
+    assert rc == 2
+    out = json.loads(capsys.readouterr().out)
+    assert out["ok"] is False
+    assert out["error"] == "USAGE"
+
+
+@pytest.mark.parametrize("raw_ip", ["::1", "[::1]", " ::1 "])
+def test_bootstrap_compose_formats_ipv6_loopback_with_brackets(raw_ip, tmp_path):
+    res = bootstrap.plan_compose(PROFILE, output_dir=str(tmp_path / "v6"), bind_ip=raw_ip, dry_run=True)
+    assert res["ok"] is True
+    assert res["bind_ip"] == "::1"
+    assert res["grpc_address"] == "[::1]:7233"
+    assert res["ui_url"] == "http://[::1]:8088"
+    compose_text = res["files"][str(tmp_path / "v6" / "docker-compose.yml")]
+    env_text = res["files"][str(tmp_path / "v6" / ".env.example")]
+    assert '"[::1]:7233:7233"' in compose_text
+    assert '"[::1]:8088:8080"' in compose_text
+    assert "TEMPORAL_CORS_ORIGINS: http://localhost:8088\n" in compose_text
+    assert "TEMPORAL_ADDRESS=[::1]:7233\n" in env_text
+
+
+def test_bootstrap_compose_private_ip_adds_cors_origin(tmp_path):
+    res_v4 = bootstrap.plan_compose(PROFILE, output_dir=str(tmp_path / "ts4"), bind_ip="100.64.1.2", dry_run=True)
+    compose_v4 = res_v4["files"][str(tmp_path / "ts4" / "docker-compose.yml")]
+    assert res_v4["ui_url"] == "http://100.64.1.2:8088"
+    assert '"100.64.1.2:7233:7233"' in compose_v4
+    assert '"100.64.1.2:8088:8080"' in compose_v4
+    assert "TEMPORAL_CORS_ORIGINS: http://localhost:8088,http://100.64.1.2:8088\n" in compose_v4
+
+    res_v6 = bootstrap.plan_compose(PROFILE, output_dir=str(tmp_path / "ts6"), bind_ip="fd7a:115c:a1e0::1", dry_run=True)
+    compose_v6 = res_v6["files"][str(tmp_path / "ts6" / "docker-compose.yml")]
+    assert res_v6["ui_url"] == "http://[fd7a:115c:a1e0::1]:8088"
+    assert '"[fd7a:115c:a1e0::1]:7233:7233"' in compose_v6
+    assert '"[fd7a:115c:a1e0::1]:8088:8080"' in compose_v6
+    assert "TEMPORAL_CORS_ORIGINS: http://localhost:8088,http://[fd7a:115c:a1e0::1]:8088\n" in compose_v6
+
+
+def test_resolve_profile_sets_tls_true_when_api_key_in_env(tmp_path, monkeypatch, capsys):
+    cfg_json = tmp_path / "config.json"
+    cfg_json.write_text(
+        json.dumps({
+            "default_profile": "plain",
+            "profiles": {
+                "plain": {
+                    "address": "10.20.0.1:7233",
+                    "namespace": "ops",
+                    "tls": False,
+                },
+                "custom": {
+                    "address": "10.20.0.2:7233",
+                    "namespace": "ops",
+                    "tls": False,
+                    "api_key_env": "CUSTOM_TEMPORAL_TOKEN",
+                },
+            },
+        }),
+        encoding="utf-8",
+    )
+
+    # Pure env-dict resolution (no os.environ mutation)
+    prof_no_key = resolve_profile(config=str(cfg_json), env={})
+    assert prof_no_key.tls is False
+
+    prof_env_key = resolve_profile(config=str(cfg_json), env={"TEMPORAL_API_KEY": "synth-secret-token"})
+    assert prof_env_key.tls is True
+
+    prof_custom = resolve_profile(profile="custom", config=str(cfg_json), env={"CUSTOM_TEMPORAL_TOKEN": "synth-custom"})
+    assert prof_custom.tls is True
+
+    # End-to-end `config show --json` with env var set reflects tls=true and never leaks the secret
+    monkeypatch.setenv("TEMPORAL_API_KEY", "synth-secret-token")
+    rc = cli.main(["config", "show", "--config", str(cfg_json), "--json"])
+    assert rc == 0
+    raw_out = capsys.readouterr().out
+    assert "synth-secret-token" not in raw_out
+    shown = json.loads(raw_out)["profile"]
+    assert shown["tls"] is True
+    assert shown["api_key_present"] is True
+
+
+def test_queue_poller_clamps_negative_clock_skew_age():
+    now = datetime(2026, 12, 2, 14, 0, 0, tzinfo=timezone.utc)
+    now_s = int(now.timestamp())
+
+    future_poller = types.SimpleNamespace(
+        identity="worker-ahead@host",
+        last_access_time=types.SimpleNamespace(seconds=now_s + 2, nanos=900_000_000),
+        rate_per_second=1.25,
+    )
+    res_future = queues._poller(future_poller, now)
+    assert res_future["age_s"] == 0.0
+    assert math.copysign(1.0, res_future["age_s"]) == 1.0
+    assert res_future["live"] is True
+
+    tiny_future_poller = types.SimpleNamespace(
+        identity="worker-tiny-ahead@host",
+        last_access_time=types.SimpleNamespace(seconds=now_s, nanos=40_000_000),
+        rate_per_second=0.5,
+    )
+    res_tiny = queues._poller(tiny_future_poller, now)
+    assert res_tiny["age_s"] == 0.0
+    assert math.copysign(1.0, res_tiny["age_s"]) == 1.0
+    assert res_tiny["live"] is True
+
+    past_poller = types.SimpleNamespace(
+        identity="worker-normal@host",
+        last_access_time=types.SimpleNamespace(seconds=now_s - 12, nanos=660_000_000),
+        rate_per_second=2.0,
+    )
+    res_past = queues._poller(past_poller, now)
+    assert res_past["age_s"] == 11.3
+    assert res_past["live"] is True
+
+    stale_poller = types.SimpleNamespace(
+        identity="worker-stale@host",
+        last_access_time=types.SimpleNamespace(seconds=now_s - 200, nanos=0),
+        rate_per_second=0.0,
+    )
+    res_stale = queues._poller(stale_poller, now)
+    assert res_stale["age_s"] == 200.0
+    assert res_stale["live"] is False

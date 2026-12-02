@@ -92,8 +92,9 @@ class Profile:
     ssh: SSHConfig = field(default_factory=SSHConfig)
     source: str = "defaults"
 
-    def api_key(self) -> str | None:
-        val = os.environ.get(self.api_key_env or "", "")
+    def api_key(self, env: Mapping[str, str] | None = None) -> str | None:
+        env_map = os.environ if env is None else env
+        val = env_map.get(self.api_key_env or "", "")
         if val:
             return val
         inline = getattr(self, "_inline_api_key", None)
@@ -281,6 +282,8 @@ def resolve_profile(
             setattr(prof, attr, env[key])
             prof.tls = True
     if env.get("TEMPORAL_TLS", "").lower() in {"1", "true", "yes"}:
+        prof.tls = True
+    if prof.api_key(env):
         prof.tls = True
     if address:
         prof.address = address
