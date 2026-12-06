@@ -56,6 +56,20 @@ def test_agent_job_args_and_validation():
         runtime.agent_job("ag", "Ag", "q", "python", "/c.py", "sid", "")
 
 
+def test_agent_job_spawn_archive_on_finish_is_argv_only():
+    j = runtime.agent_job("sp", "ops · loop", "q", "python", "/c.py", message="go", spawn=True, agent="gemini",
+                          archive_on_finish=r"E:\inbox\Cycle-<YYYYMMDD>.md")
+    assert j.args[0] == "spawn"
+    i = j.args.index("--archive-on-finish")
+    assert j.args[i + 1] == r"E:\inbox\Cycle-<YYYYMMDD>.md"
+    assert list(runtime.to_wire(j)) == WIRE  # wire contract unchanged
+    plain = runtime.agent_job("sp", "ops · loop", "q", "python", "/c.py", message="go", spawn=True, agent="gemini")
+    assert "--archive-on-finish" not in plain.args
+    # send mode never carries it (only spawned sessions are reaped)
+    send = runtime.agent_job("s", "S", "q", "python", "/c.py", "sid", "go", archive_on_finish="x.md")
+    assert "--archive-on-finish" not in send.args
+
+
 def test_command_job_runs_argv_and_propagates_exit():
     j = runtime.command_job("cmd", "Cmd", "q", sys.executable,
                             [sys.executable, "-c", "import sys; print('argv-ok'); sys.exit(7)"], timeout_s=60)

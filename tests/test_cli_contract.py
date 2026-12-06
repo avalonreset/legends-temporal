@@ -238,6 +238,26 @@ def test_load_python_jobs(tmp_path):
     assert defs[0]["job_id"] == "j1" and defs[0]["cron"] == "5 * * * *"
 
 
+def test_load_python_jobs_merges_schedule_extras(tmp_path):
+    pkg = tmp_path / "fakejobs2"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "jobs.py").write_text(
+        "from types import SimpleNamespace as N\n"
+        "a = N(job_id='a', title='A', queue='q', interpreter='py', script='s.py', cron='7 9 * * *')\n"
+        "a._schedule = {'crons': ['7 9 * * *', '34 9 * * *'], 'jitter': '480s', 'paused': True, 'note': 'n'}\n"
+        "b = N(job_id='b', title='B', queue='q', interpreter='py', script='s.py', cron='1 * * * *')\n"
+        "JOBS = [a, b]\n"
+        "BAD = [N(job_id='c', title='C', queue='q', interpreter='py', script='s.py', _schedule={'bogus': 1})]\n",
+        encoding="utf-8")
+    defs = schedules.load_python_jobs("fakejobs2.jobs:JOBS", [str(tmp_path)])
+    assert defs[0]["crons"] == ["7 9 * * *", "34 9 * * *"] and defs[0]["paused"] is True
+    assert defs[0]["jitter"] == "480s" and defs[0]["note"] == "n"
+    assert "crons" not in defs[1] and "paused" not in defs[1]
+    with pytest.raises(ValueError, match="bogus"):
+        schedules.load_python_jobs("fakejobs2.jobs:BAD", [str(tmp_path)])
+
+
 def test_calendar_to_cron_collapses_full_ranges():
     from temporalio.client import ScheduleCalendarSpec, ScheduleRange
     cal = ScheduleCalendarSpec(minute=[ScheduleRange(10)], hour=[ScheduleRange(0, 23)],

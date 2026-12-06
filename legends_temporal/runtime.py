@@ -127,9 +127,13 @@ def agent_job(job_id: str, title: str, queue: str, interpreter: str, agent_ctl: 
               agent: str | None = None, effort: str | None = None, task_type: str = "build",
               project: str | None = None, workspace: str = "",
               excluded_agents: dict[str, str] | None = None,
-              sessions: dict[str, str] | None = None) -> ScriptJob:
+              sessions: dict[str, str] | None = None, archive_on_finish: str = "") -> ScriptJob:
     """Dispatch an agent session turn (`send`) or spawn a fresh session (`spawn`)
-    via `agent_ctl.py` (no UI approval modal, no minimum interval)."""
+    via `agent_ctl.py` (no UI approval modal, no minimum interval).
+
+    archive_on_finish (spawn only): receipt glob passed as `--archive-on-finish`; the agent
+    controller's `reap` sweep archives the session once it is idle and that receipt was written
+    after spawn (failed sessions are kept). Argv-only: the 11-field wire contract is unchanged."""
     if not agent_ctl:
         raise ValueError("agent jobs need agent_ctl (profile.agent_ctl or --agent-ctl)")
     if not message:
@@ -161,6 +165,8 @@ def agent_job(job_id: str, title: str, queue: str, interpreter: str, agent_ctl: 
             args += ["--effort", effort]
         if project:
             args += ["--project", project]
+        if archive_on_finish:
+            args += ["--archive-on-finish", archive_on_finish]
         return script_job(job_id, title, queue, interpreter, agent_ctl, args, cwd=ws, timeout_s=timeout_s,
                           wait_for_worker_s=wait_for_worker_s, notify_channel=notify_channel, cron=cron)
     if not session_id:

@@ -26,7 +26,7 @@ OVERLAPS = ("SKIP", "BUFFER_ONE", "BUFFER_ALL", "CANCEL_OTHER", "TERMINATE_OTHER
 SCHEDULE_KEYS = {"cron", "crons", "interval", "interval_offset", "timezone", "jitter", "overlap",
                  "catchup_window", "pause_on_failure", "remaining_actions", "paused", "note", "kind",
                  "session_id", "spawn", "agent", "effort", "task_type", "project", "workspace",
-                 "message", "model", "code", "module", "agent_ctl", "description"}
+                 "message", "model", "code", "module", "agent_ctl", "description", "archive_on_finish"}
 
 
 # ---------------- declarative definitions ----------------
@@ -73,6 +73,16 @@ def load_python_jobs(source: str, pythonpath: list[str]) -> list[dict[str, Any]]
         rem = runtime.remaining_actions_of(item)
         if rem:
             d["remaining_actions"] = rem
+        # Optional schedule-level keys (crons, jitter, overlap, catchup_window, paused, note, ...)
+        # carried outside the 11-field wire contract, like remaining_actions: `job._schedule = {...}`
+        # on objects or a "schedule" dict on dict items. Lets a Python inventory mirror multi-slot,
+        # jittered or intentionally paused schedules so apply/audit never flatten them.
+        extra = item.get("schedule") if isinstance(item, dict) else getattr(item, "_schedule", None)
+        if extra:
+            unknown = set(extra) - SCHEDULE_KEYS
+            if unknown:
+                raise ValueError(f"job {d.get('job_id')}: unknown schedule keys {sorted(unknown)}")
+            d.update(extra)
         out.append(d)
     return out
 
@@ -99,7 +109,8 @@ def expand_definition(defn: dict[str, Any], profile: Profile) -> dict[str, Any]:
                                 spawn=is_spawn, agent=d.get("agent"), effort=d.get("effort"),
                                 task_type=d.get("task_type") or "build", project=d.get("project"),
                                 workspace=d.get("workspace") or d["cwd"],
-                                excluded_agents=profile.excluded_agents, sessions=profile.sessions)
+                                excluded_agents=profile.excluded_agents, sessions=profile.sessions,
+                                archive_on_finish=d.get("archive_on_finish") or "")
         d.update(runtime.to_wire(job))
     elif kind == "code":
         d["script"], d["args"] = "-c", [d["code"], *d.get("args", [])]
