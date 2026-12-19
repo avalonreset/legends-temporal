@@ -22,22 +22,22 @@ PROFILE = Profile(name="t", address="127.0.0.1:9", workflow_queue="ctl", exec_qu
 # ---------------- bootstrap image pins & topology ----------------
 
 def test_bootstrap_compose_uses_upgraded_images_and_schema_setup(tmp_path):
-    assert bootstrap.TEMPORAL_SERVER_IMAGE == "temporalio/server:1.32.2"
-    assert bootstrap.TEMPORAL_ADMIN_TOOLS_IMAGE == "temporalio/admin-tools:1.32.2"
-    assert bootstrap.TEMPORAL_UI_IMAGE == "temporalio/ui:2.58.1"
+    assert bootstrap.TEMPORAL_SERVER_IMAGE == "temporalio/server:1.32.4"
+    assert bootstrap.TEMPORAL_ADMIN_TOOLS_IMAGE == "temporalio/admin-tools:1.32.4"
+    assert bootstrap.TEMPORAL_UI_IMAGE == "temporalio/ui:2.61.0"
 
     comp_dir = tmp_path / "stack"
     res = bootstrap.plan_compose(PROFILE, output_dir=str(comp_dir), bind_ip="127.0.0.1", write=True)
     assert res["ok"] is True
-    assert res["images"]["server"] == "temporalio/server:1.32.2"
-    assert res["images"]["admin_tools"] == "temporalio/admin-tools:1.32.2"
-    assert res["images"]["ui"] == "temporalio/ui:2.58.1"
+    assert res["images"]["server"] == "temporalio/server:1.32.4"
+    assert res["images"]["admin_tools"] == "temporalio/admin-tools:1.32.4"
+    assert res["images"]["ui"] == "temporalio/ui:2.61.0"
     assert "temporal operator namespace create" in res["namespace_setup_command"]
 
     compose_text = (comp_dir / "docker-compose.yml").read_text(encoding="utf-8")
-    assert "temporalio/server:1.32.2" in compose_text
-    assert "temporalio/admin-tools:1.32.2" in compose_text
-    assert "temporalio/ui:2.58.1" in compose_text
+    assert "temporalio/server:1.32.4" in compose_text
+    assert "temporalio/admin-tools:1.32.4" in compose_text
+    assert "temporalio/ui:2.61.0" in compose_text
     assert "temporal-schema-setup:" in compose_text
     assert "temporal-sql-tool --plugin postgres12" in compose_text
     assert "condition: service_completed_successfully" in compose_text

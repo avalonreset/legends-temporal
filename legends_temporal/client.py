@@ -166,7 +166,31 @@ def dumps(value: Any, pretty: bool = True) -> str:
 
 # ---------- non-gRPC probes ----------
 
-def _pinned_get(url: str, ip: str, timeout_s: float) -> int:
+_HOST_NOT_ALLOWED_HINT = (
+    "Temporal UI >=2.61.0 rejects non-localhost/non-IP Host headers on loopback binds; "
+    "set TEMPORAL_UI_ALLOWED_HOSTS=<hostname> (or allowedHosts in UI config)."
+)
+
+
+def _is_host_not_allowed(status: int, body: str) -> bool:
+    return status == 403 and "host not allowed" in (body or "").lower()
+
+
+def _ui_result(url: str, status: int, body: str = "", *, via: str = "") -> dict[str, Any]:
+    out: dict[str, Any] = {"checked": True, "url": url}
+    if via:
+        out["via"] = via
+    out["status"] = status
+    if _is_host_not_allowed(status, body):
+        out["ok"] = False
+        out["error"] = "host not allowed"
+        out["hint"] = _HOST_NOT_ALLOWED_HINT
+        return out
+    out["ok"] = 200 <= status < 400 or status in (401, 403)
+    return out
+
+
+def _pinned_get(url: str, ip: str, timeout_s: float) -> tuple[int, str]:
     """GET url while connecting to `ip` (TLS SNI and Host stay the URL's hostname)."""
     import http.client
     import socket as _socket
@@ -186,7 +210,9 @@ def _pinned_get(url: str, ip: str, timeout_s: float) -> int:
     conn.sock = sock
     try:
         conn.request("GET", parts.path or "/", headers={"User-Agent": "legends-temporal-doctor"})
-        return conn.getresponse().status
+        resp = conn.getresponse()
+        body = resp.read(512).decode("utf-8", errors="replace") if resp.status == 403 else ""
+        return resp.status, body
     finally:
         conn.close()
 
@@ -196,17 +222,28 @@ def ui_status(url: str, timeout_s: float = 8.0, resolve_ip: str = "") -> dict[st
         return {"checked": False, "reason": "no ui_url configured"}
     if resolve_ip:
         try:
-            status = _pinned_get(url, resolve_ip, timeout_s)
-            return {"checked": True, "url": url, "via": resolve_ip, "status": status,
-                    "ok": 200 <= status < 400 or status in (401, 403)}
+            res = _pinned_get(url, resolve_ip, timeout_s)
+            status, body = res if isinstance(res, tuple) else (res, "")
+            return _ui_result(url, status, body, via=resolve_ip)
         except Exception as exc:  # noqa: BLE001
             return {"checked": True, "url": url, "via": resolve_ip, "ok": False, "error": str(exc)[:200]}
     req = urllib.request.Request(url, method="GET", headers={"User-Agent": "legends-temporal-doctor"})
     try:
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:  # noqa: S310 - operator-configured URL
-            return {"checked": True, "url": url, "status": resp.status, "ok": 200 <= resp.status < 400}
+            return _ui_result(url, resp.status)
     except urllib.error.HTTPError as exc:
-        return {"checked": True, "url": url, "status": exc.code, "ok": exc.code in (401, 403)}
+        body = ""
+        try:
+            if exc.code == 403:
+                body = exc.read(512).decode("utf-8", errors="replace")
+        except Exception:  # noqa: BLE001
+            body = ""
+        finally:
+            try:
+                exc.close()
+            except Exception:  # noqa: BLE001
+                pass
+        return _ui_result(url, exc.code, body)
     except Exception as exc:  # noqa: BLE001
         return {"checked": True, "url": url, "ok": False, "error": str(exc)[:200]}
 

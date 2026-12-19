@@ -17,7 +17,7 @@ from .client import decode_payloads, iso, jsonable, seconds
 
 STATUS_ALIASES = {"running": "Running", "completed": "Completed", "failed": "Failed", "canceled": "Canceled",
                   "cancelled": "Canceled", "terminated": "Terminated", "timedout": "TimedOut",
-                  "timed_out": "TimedOut", "continuedasnew": "ContinuedAsNew"}
+                  "timed_out": "TimedOut", "continuedasnew": "ContinuedAsNew", "paused": "Paused"}
 
 
 def _quote(value: str) -> str:

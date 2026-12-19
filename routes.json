@@ -1,7 +1,7 @@
 {
   "schema": "legends.routes/v1",
   "module": "legends-temporal",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "cost_model": "$0 (open-source Python SDK, CLI, and stdio MCP; no paid API calls by this module)",
   "entrypoints": {
     "cli": ["legends-temporal", "python -m legends_temporal"],
@@ -346,7 +346,7 @@
       "offline": true,
       "dry_run": true,
       "confirm_flag": null,
-      "summary": "Preview or write a hardened PostgreSQL + temporalio/server:1.32.2 + admin-tools + ui:2.58.1 Docker Compose stack."
+      "summary": "Preview or write a hardened PostgreSQL + temporalio/server:1.32.4 + admin-tools + ui:2.61.0 Docker Compose stack."
     },
     {
       "id": "cli:bootstrap.systemd",

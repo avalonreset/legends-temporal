@@ -1,6 +1,6 @@
 # `legends-temporal` agent recipe (canonical)
 
-Module `legends-temporal` v0.2.0. Agent-operated Temporal: durable schedules,
+Module `legends-temporal` v0.2.1. Agent-operated Temporal: durable schedules,
 one-shot timers, first-class `cto-legends` `--module` scheduling, orphaned-queue
 and declarative drift auditing (`audit`), local/Docker/systemd cluster bootstrap
 (`bootstrap`), zero-rewrite script and agent jobs, queue and namespace health,
@@ -21,9 +21,9 @@ Read first, in order:
 ## Runtime shape
 
 - Entries: `legends-temporal` console script and `python -m legends_temporal`.
-- Python 3.11+ with `temporalio>=1.8,<2` (tested on `1.37.0` and `1.36.1`). No `temporal` CLI is needed for gRPC operations; when using `bootstrap local`, `doctor` and `bootstrap local` check for `temporal` CLI `>=1.10.1` (includes the Chrome 158+ Web UI CSP fix `#4126`).
+- Python 3.11+ with `temporalio>=1.8,<2` (tested on `1.38.0`, `1.37.0`, and `1.36.1`). No `temporal` CLI is needed for gRPC operations; when using `bootstrap local`, `doctor` and `bootstrap local` check for `temporal` CLI `>=1.10.1` (includes the Chrome 158+ Web UI CSP fix `#4126`; `1.10.2+` recommended for `temporal config` TOML preservation and CVE fixes).
 - Talks gRPC to a Temporal frontend. Config comes from flags (`--address`, `--namespace`), then `TEMPORAL_*` env vars, then a named or auto-detected profile in `~/.legends-temporal/config.json`, then optional official `temporal.toml` envconfig (`TEMPORAL_CONFIG_FILE` / `temporalio.envconfig.ClientConfig`), then the portable default `localhost:7233` / `default`.
-- `bootstrap compose` generates a hardened PostgreSQL 16 + `temporalio/server:1.32.2` + `temporalio/admin-tools:1.32.2` (`temporal-schema-setup`) + `temporalio/ui:2.58.1` stack bound strictly to `127.0.0.1` or an explicit private IP (meeting the Temporal Server `>=1.28` floor and Chrome 158+ UI CSP fix).
+- `bootstrap compose` generates a hardened PostgreSQL 16 + `temporalio/server:1.32.4` + `temporalio/admin-tools:1.32.4` (`temporal-schema-setup`) + `temporalio/ui:2.61.0` stack bound strictly to `127.0.0.1` or an explicit private IP (meeting the Temporal Server `>=1.28` floor and Chrome 158+ UI CSP fix).
 - Ships one workflow type, `ScriptJob`, and a worker (`legends-temporal worker`)
   that hosts it. Existing workers that already implement the same 11-field
   `ScriptJob` contract work unchanged.
@@ -32,7 +32,7 @@ Read first, in order:
 
 Temporal also ships an official MCP server (`temporalio/temporal-mcp`, checked at `v0.0.8`):
 - **Read-only by default:** inspection tools work out of the box; starting workflows (`start_workflow`) requires an explicit per-profile `allow_writes: true` gate (with auth configured).
-- **Server floor:** requires self-hosted Temporal Server `>=1.28` (satisfied by `bootstrap compose` on `1.32.2`) or Temporal Cloud (supports `tls_server_name` for PrivateLink).
+- **Server floor:** requires self-hosted Temporal Server `>=1.28` (satisfied by `bootstrap compose` on `1.32.4`) or Temporal Cloud (supports `tls_server_name` for PrivateLink).
 - **When to use which:** use `legends-temporal` CLI or `legends-temporal mcp` for durable schedules, `--module` scheduling, one-shot `start_delay` timers, split control/exec `ScriptJob` workers, orphaned-queue and drift `audit`, cluster `bootstrap`, and compact `--diagnose` verdicts. Pair with `temporalio/temporal-mcp` when an agent also needs upstream generic workflow read/start MCP tools.
 
 ## Readiness

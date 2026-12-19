@@ -43,7 +43,7 @@ Temporal publishes an official MCP server (`temporalio/temporal-mcp`, verified a
 
 - **Read-only by default:** exposes workflow and cluster inspection tools without mutation authority.
 - **Write gate (`allow_writes: true`):** starting workflows (`start_workflow`) is disabled unless `allow_writes: true` is explicitly configured per profile alongside authentication.
-- **Server compatibility:** requires self-hosted Temporal Server `1.28+` (supported out of the box by `legends-temporal bootstrap compose` on `temporalio/server:1.32.2`) or Temporal Cloud (including `tls_server_name` for PrivateLink targets).
+- **Server compatibility:** requires self-hosted Temporal Server `1.28+` (supported out of the box by `legends-temporal bootstrap compose` on `temporalio/server:1.32.4`) or Temporal Cloud (including `tls_server_name` for PrivateLink targets).
 - **Shared `temporal.toml` profiles:** `legends-temporal` optionally discovers official `temporal.toml` envconfig profiles (`TEMPORAL_CONFIG_FILE` or standard OS path via `temporalio.envconfig.ClientConfig`) whenever no `~/.legends-temporal/config.json` house profile is selected or detected.
 
 Use `legends-temporal` for schedules, `--module` jobs, one-shot `start_delay` timers, `ScriptJob` workers, poller/drift `audit`, cluster `bootstrap`, and `--diagnose` verdicts; add `temporalio/temporal-mcp` if your agent also wants upstream Temporal MCP read/start tools.

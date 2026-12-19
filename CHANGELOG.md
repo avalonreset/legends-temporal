@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1 (2026-12-19)
+
+- Bump `legends-temporal bootstrap compose` image pins from `temporalio/server:1.32.2`, `temporalio/admin-tools:1.32.2`, and `temporalio/ui:2.58.1` to `temporalio/server:1.32.4`, `temporalio/admin-tools:1.32.4`, and `temporalio/ui:2.61.0` (staying on the `1.32.x` database schema track while picking up `CreateSchedule` retry hardening, Go/`x/net`/echo security patches, schedule catchup formatting, workflow refresh retries, and the UI Workflow Execution Chain view).
+- Add `"paused": "Paused"` to `workflows.STATUS_ALIASES` (`workflow list --status paused` and `temporal_workflow_list`) and verify hermetic test suite parity on `temporalio 1.38.0` alongside `1.37.0` and `1.36.1`.
+- Detect Temporal UI `>=2.61.0` loopback `Host`-header HTTP `403` rejections (`"host not allowed"`) in `client.ui_status` so `doctor --live` flags a `WARN` with a `TEMPORAL_UI_ALLOWED_HOSTS` hint instead of masking it as `PASS` (while preserving `ok: true` for auth-protected HTTP `401`/`403` proxies), and document `TEMPORAL_UI_ALLOWED_HOSTS` in `docs/TROUBLESHOOTING.md`.
+- Keep the `temporal` CLI `>=1.10.1` floor (`1.10.2+` recommended for `temporal config` TOML subsection preservation and CVE fixes).
+- Include `archive_on_finish` and `_schedule` extras support in Python job inventories.
+
 ## 0.2.0 (2026-12-02)
 
 - Upgrade `legends-temporal bootstrap compose` from stale `temporalio/auto-setup:1.26.2` and `temporalio/ui:2.34.0` to `temporalio/server:1.32.2`, `temporalio/admin-tools:1.32.2` (with an idempotent `temporal-schema-setup` init service and `temporal-admin-tools` namespace command), and `temporalio/ui:2.58.1` (includes Chrome 158+ Web UI CSP fix `#4126` and meets the Temporal Server `>=1.28` floor required by official `temporalio/temporal-mcp`).

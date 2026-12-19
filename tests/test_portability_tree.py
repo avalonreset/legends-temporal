@@ -49,7 +49,7 @@ def test_version_matches_pyproject_and_contract():
     contract = json.loads((ROOT / "docs/CLI-CONTRACT.json").read_text(encoding="utf-8"))
     routes = json.loads((ROOT / "routes.json").read_text(encoding="utf-8"))
     assert meta["project"]["name"] == "legends-temporal"
-    assert meta["project"]["version"] == legends_temporal.__version__ == contract["version"] == routes["version"] == "0.2.0"
+    assert meta["project"]["version"] == legends_temporal.__version__ == contract["version"] == routes["version"] == "0.2.1"
     assert "temporalio>=1.8,<2" in meta["project"]["dependencies"]
     assert meta["project"]["scripts"]["legends-temporal"] == "legends_temporal.cli:main"
     assert (ROOT / ".legends-module").read_text(encoding="utf-8").strip().startswith("legends-temporal")
