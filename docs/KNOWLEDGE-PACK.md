@@ -11,6 +11,7 @@ Read only the note that matches the task.
 | `04-timeouts-retries-and-idempotency.md` | Picking timeouts, reading timeout events, making jobs safe to rerun |
 | `05-self-hosted-postgres-and-tailnet-hardening.md` | Running or securing a self-hosted server, keeping secrets out of history |
 | `06-visibility-queries-and-failure-diagnosis.md` | Finding failed runs, reading `--diagnose`, checking pollers |
+| `07-why-not-cron-or-built-in-agent-schedulers.md` | Explaining why schedules and timers belong in Temporal instead of cron or vendor schedulers |
 
 `legends-temporal resources --json` prints absolute paths for every note, the
 recipe, the contract and the skill, so agents can open them without guessing

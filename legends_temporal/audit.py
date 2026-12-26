@@ -131,6 +131,11 @@ def audit_definitions(defs: list[dict[str, Any]], profile: Profile) -> dict[str,
                     ),
                 })
 
+        jitter_s = parse_delay(str(sched["jitter"])) if sched.get("jitter") else 0
+        catchup_window_s = parse_delay(str(sched.get("catchup_window", "12h")))
+        paused = bool(sched.get("paused", False))
+        pause_on_failure = bool(sched.get("pause_on_failure", False))
+
         issues.extend(_scan_secrets_and_antipatterns(wire))
         audited.append({
             "job_id": wire["job_id"],
@@ -139,6 +144,10 @@ def audit_definitions(defs: list[dict[str, Any]], profile: Profile) -> dict[str,
             "interval": sched.get("interval"),
             "timezone": tz,
             "overlap": overlap,
+            "jitter_s": jitter_s,
+            "catchup_window_s": catchup_window_s,
+            "paused": paused,
+            "pause_on_failure": pause_on_failure,
             "workflow_queue": profile.workflow_queue,
             "exec_queue": wire["queue"],
             "timeout_s": timeout_s,
@@ -292,18 +301,56 @@ async def audit_cluster(
             desc = detailed_by_id[jid]
             spec = desc.get("spec") or {}
             act = desc.get("action") or {}
+            pol = desc.get("policy") or {}
+            st = desc.get("state") or {}
             args = act.get("args") or []
             first_arg = args[0] if args and isinstance(args[0], dict) else {}
+            exp_wire = expected["wire"]
             live_crons = _normalize_cron_set(spec.get("crons", []), spec.get("calendars", []))
             exp_crons = _normalize_cron_set(expected["crons"], [])
             live_eq = first_arg.get("queue") or act.get("task_queue") or profile.exec_queue
             diffs: list[str] = []
-            if exp_crons and live_crons and exp_crons != live_crons:
+            if (exp_crons or live_crons) and exp_crons != live_crons:
                 diffs.append(f"crons: inventory={exp_crons} vs server={live_crons}")
             if expected["timezone"] != (spec.get("timezone") or "UTC"):
                 diffs.append(f"timezone: inventory={expected['timezone']} vs server={spec.get('timezone') or 'UTC'}")
             if expected["exec_queue"] != live_eq:
                 diffs.append(f"exec_queue: inventory={expected['exec_queue']} vs server={live_eq}")
+            for field in ("job_id", "title", "interpreter", "script", "args", "cwd",
+                          "timeout_s", "wait_for_worker_s", "notify_channel", "cron"):
+                exp_val = exp_wire[field]
+                live_val = first_arg.get(field)
+                if field in ("timeout_s", "wait_for_worker_s"):
+                    live_norm: Any = int(live_val) if live_val is not None else None
+                    exp_norm: Any = int(exp_val)
+                elif field == "args":
+                    live_norm = [str(x) for x in live_val] if isinstance(live_val, list) else live_val
+                    exp_norm = [str(x) for x in exp_val]
+                else:
+                    live_norm = "" if live_val is None else str(live_val)
+                    exp_norm = "" if exp_val is None else str(exp_val)
+                if live_norm != exp_norm:
+                    if field == "args":
+                        diffs.append(f"args: inventory({len(exp_norm)}) vs server({len(live_norm) if isinstance(live_norm, list) else live_norm!r})")
+                    else:
+                        diffs.append(f"{field}: inventory={exp_norm!r} vs server={live_norm!r}")
+            live_overlap = str(pol.get("overlap") or "SKIP").upper()
+            if expected["overlap"] != live_overlap:
+                diffs.append(f"overlap: inventory={expected['overlap']} vs server={live_overlap}")
+            exp_jitter = float(expected.get("jitter_s") or 0)
+            live_jitter = float(spec.get("jitter_s") or 0)
+            if abs(exp_jitter - live_jitter) > 1e-6:
+                diffs.append(f"jitter_s: inventory={int(exp_jitter)} vs server={int(live_jitter)}")
+            if pol.get("catchup_window_s") is not None:
+                exp_cw = float(expected["catchup_window_s"])
+                live_cw = float(pol["catchup_window_s"])
+                if abs(exp_cw - live_cw) > 1e-6:
+                    diffs.append(f"catchup_window_s: inventory={int(exp_cw)} vs server={int(live_cw)}")
+            if bool(expected.get("paused", False)) != bool(st.get("paused", False)):
+                diffs.append(f"paused: inventory={bool(expected.get('paused', False))} vs server={bool(st.get('paused', False))}")
+            live_memo = desc.get("memo")
+            if isinstance(live_memo, dict) and live_memo.get("title") != expected["title"]:
+                diffs.append(f"memo.title: inventory={expected['title']!r} vs server={live_memo.get('title')!r}")
             if diffs:
                 spec_drifted.append({"job_id": jid, "differences": diffs})
                 issues.append({

@@ -7,6 +7,8 @@
 - Detect Temporal UI `>=2.61.0` loopback `Host`-header HTTP `403` rejections (`"host not allowed"`) in `client.ui_status` so `doctor --live` flags a `WARN` with a `TEMPORAL_UI_ALLOWED_HOSTS` hint instead of masking it as `PASS` (while preserving `ok: true` for auth-protected HTTP `401`/`403` proxies), and document `TEMPORAL_UI_ALLOWED_HOSTS` in `docs/TROUBLESHOOTING.md`.
 - Keep the `temporal` CLI `>=1.10.1` floor (`1.10.2+` recommended for `temporal config` TOML subsection preservation and CVE fixes).
 - Include `archive_on_finish` and `_schedule` extras support in Python job inventories.
+- Expand `legends-temporal audit` drift detection to diff full wire payload, overlap/jitter/catchup policies, pause state, and `memo.title` (keeping `args` length-only in diff text), and synchronize schedule `memo` metadata during `schedule apply` updates.
+- Harden `ssh_systemd` host and unit validation, `_pinned_get` IPv6/TLS/query handling, and `WorkflowExecutionStatus` `PAUSED` upgrade diagnostics on `temporalio < 1.38.0`.
 
 ## 0.2.0 (2026-12-02)
 

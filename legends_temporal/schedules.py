@@ -176,9 +176,41 @@ def plan_summary(wire: dict[str, Any], sched: dict[str, Any], profile: Profile) 
             "command": [wire["interpreter"], wire["script"], *wire["args"]]}
 
 
+async def _update_schedule_with_memo(client: Any, schedule_id: str, schedule: Any, memo: dict[str, Any]) -> None:
+    """Update an existing schedule and sync its top-level memo via UpdateScheduleRequest.
+
+    `temporalio.client.ScheduleUpdate` does not expose `memo`, even though Temporal's
+    `UpdateScheduleRequest` protobuf supports it. Fall back to `handle.update()` for
+    minimal mock clients that do not expose `workflow_service`.
+    """
+    from temporalio.client import ScheduleUpdate
+
+    ws = getattr(client, "workflow_service", None)
+    dc = getattr(client, "data_converter", None)
+    if ws is not None and dc is not None and hasattr(schedule, "_to_proto"):
+        import uuid
+
+        import temporalio.api.common.v1 as common_pb
+        import temporalio.api.workflowservice.v1 as ws_pb
+
+        memo_fields = {k: (await dc.encode([v]))[0] for k, v in memo.items()}
+        request = ws_pb.UpdateScheduleRequest(
+            namespace=client.namespace,
+            schedule_id=schedule_id,
+            schedule=await schedule._to_proto(client),
+            identity=getattr(client, "identity", "legends-temporal"),
+            request_id=str(uuid.uuid4()),
+            memo=common_pb.Memo(fields=memo_fields) if memo_fields else None,
+        )
+        await ws.update_schedule(request, retry=True)
+        return
+    handle = client.get_schedule_handle(schedule_id)
+    await handle.update(lambda _inp, s=schedule: ScheduleUpdate(schedule=s))
+
+
 async def apply_definitions(client: Any, profile: Profile, defs: list[dict[str, Any]],
                             dry_run: bool = False, only: list[str] | None = None) -> dict[str, Any]:
-    from temporalio.client import ScheduleAlreadyRunningError, ScheduleUpdate
+    from temporalio.client import ScheduleAlreadyRunningError
 
     results = []
     for raw in defs:
@@ -197,8 +229,7 @@ async def apply_definitions(client: Any, profile: Profile, defs: list[dict[str, 
             await client.create_schedule(wire["job_id"], schedule, memo={"title": wire["title"]})
             results.append({**summary, "action": "created"})
         except ScheduleAlreadyRunningError:
-            handle = client.get_schedule_handle(wire["job_id"])
-            await handle.update(lambda _inp, s=schedule: ScheduleUpdate(schedule=s))
+            await _update_schedule_with_memo(client, wire["job_id"], schedule, {"title": wire["title"]})
             results.append({**summary, "action": "updated"})
     return {"ok": True, "dry_run": dry_run, "count": len(results), "schedules": results}
 

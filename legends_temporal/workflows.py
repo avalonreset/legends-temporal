@@ -13,7 +13,7 @@ import time
 from datetime import timedelta
 from typing import Any
 
-from .client import decode_payloads, iso, jsonable, seconds
+from .client import EXIT_ERROR, LegendsTemporalError, decode_payloads, iso, jsonable, seconds
 
 STATUS_ALIASES = {"running": "Running", "completed": "Completed", "failed": "Failed", "canceled": "Canceled",
                   "cancelled": "Canceled", "terminated": "Terminated", "timedout": "TimedOut",
@@ -47,19 +47,37 @@ def _status(value: Any) -> str | None:
 
 async def list_workflows(client: Any, query: str | None = None, limit: int = 20) -> dict[str, Any]:
     items = []
-    async for wf in client.list_workflows(query=query, limit=limit):
-        items.append({"workflow_id": wf.id, "run_id": wf.run_id, "type": wf.workflow_type,
-                      "status": _status(wf.status), "task_queue": wf.task_queue,
-                      "start_time": iso(wf.start_time), "close_time": iso(wf.close_time),
-                      "history_length": wf.history_length})
-        if len(items) >= limit:
-            break
+    try:
+        async for wf in client.list_workflows(query=query, limit=limit):
+            items.append({"workflow_id": wf.id, "run_id": wf.run_id, "type": wf.workflow_type,
+                          "status": _status(wf.status), "task_queue": wf.task_queue,
+                          "start_time": iso(wf.start_time), "close_time": iso(wf.close_time),
+                          "history_length": wf.history_length})
+            if len(items) >= limit:
+                break
+    except ValueError as exc:
+        if "WorkflowExecutionStatus" in str(exc):
+            raise LegendsTemporalError(
+                "SDK_UPGRADE_REQUIRED",
+                "Server returned a PAUSED workflow execution; upgrade temporalio to >=1.38.0",
+                EXIT_ERROR,
+            ) from exc
+        raise
     return {"ok": True, "query": query, "count": len(items), "workflows": items}
 
 
 async def describe_workflow(client: Any, workflow_id: str, run_id: str | None = None) -> dict[str, Any]:
     handle = client.get_workflow_handle(workflow_id, run_id=run_id)
-    d = await handle.describe()
+    try:
+        d = await handle.describe()
+    except ValueError as exc:
+        if "WorkflowExecutionStatus" in str(exc):
+            raise LegendsTemporalError(
+                "SDK_UPGRADE_REQUIRED",
+                "Server returned a PAUSED workflow execution; upgrade temporalio to >=1.38.0",
+                EXIT_ERROR,
+            ) from exc
+        raise
     try:
         memo = await d.memo()
     except Exception:  # noqa: BLE001

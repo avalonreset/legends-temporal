@@ -172,6 +172,12 @@ def validate_profile(p: Profile) -> None:
     has_key = bool(p.tls_key or getattr(p, "_inline_tls_key", None))
     if has_cert != has_key:
         raise ConfigError("mTLS needs both tls_cert and tls_key")
+    if p.ssh.host:
+        if p.ssh.host.startswith("-") or not re.fullmatch(r"[^\s\x00-\x1f]+", p.ssh.host):
+            raise ConfigError(f"invalid ssh.host '{p.ssh.host}'")
+    for u in p.ssh.units:
+        if not isinstance(u, str) or not re.fullmatch(r"[A-Za-z0-9_.@-]+", u):
+            raise ConfigError(f"invalid ssh.units entry '{u}'")
 
 
 def tcp_reachable(address: str, timeout: float = 1.5) -> bool:

@@ -18,6 +18,7 @@ layer.
 | `ui_http` WARN, connection refused | Hostname resolves to an address the UI does not listen on | Set `ui_resolve` to the reachable IP; the TLS name stays the URL host |
 | `ui_http` WARN, HTTP `403` `host not allowed` | Temporal UI `>=2.61.0` (including `temporal` CLI `>=1.11.0` used by `bootstrap local`) rejects non-localhost/non-IP `Host` headers on loopback binds | Set `TEMPORAL_UI_ALLOWED_HOSTS=<hostname>` (comma-separated, e.g. `host.docker.internal` or your reverse-proxy alias) or `allowedHosts` in UI config; `bootstrap compose` binds `0.0.0.0:8080` inside the container and is unaffected |
 | `ssh_systemd` WARN | SSH not configured, BatchMode needs a key, or unit names differ | Configure keys; set `ssh.ssh_bin` if the default `ssh` is broken; fix `ssh.units` |
+| `SDK_UPGRADE_REQUIRED` on `workflow list` or `describe` | Server returned a `PAUSED` workflow (`WorkflowExecutionStatus` 8) while host has `temporalio < 1.38.0` | Upgrade `temporalio>=1.38.0` in the active Python environment |
 | Worker rejects the payload | A producer sent extra fields | Always build jobs with `runtime.to_wire` or this CLI |
 | Notice not posted | Notifier misconfigured or channel empty | `notify.kind`, env var names, `channels` map; check the worker log |
 | Arguments starting with `-` rejected | `--args` stops at option-like values | Use `--arg=--flag --arg=value` |

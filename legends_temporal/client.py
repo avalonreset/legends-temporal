@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import subprocess
 import urllib.error
 import urllib.request
@@ -200,16 +201,21 @@ def _pinned_get(url: str, ip: str, timeout_s: float) -> tuple[int, str]:
     parts = urlsplit(url)
     host = parts.hostname or ""
     port = parts.port or (443 if parts.scheme == "https" else 80)
-    raw = _socket.create_connection((ip, port), timeout=timeout_s)
+    raw = _socket.create_connection((ip.strip("[]"), port), timeout=timeout_s)
     if parts.scheme == "https":
-        sock = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+        try:
+            sock = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+        except BaseException:
+            raw.close()
+            raise
         conn = http.client.HTTPSConnection(host, port, timeout=timeout_s)
     else:
         sock = raw
         conn = http.client.HTTPConnection(host, port, timeout=timeout_s)
     conn.sock = sock
+    target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
     try:
-        conn.request("GET", parts.path or "/", headers={"User-Agent": "legends-temporal-doctor"})
+        conn.request("GET", target, headers={"User-Agent": "legends-temporal-doctor"})
         resp = conn.getresponse()
         body = resp.read(512).decode("utf-8", errors="replace") if resp.status == 403 else ""
         return resp.status, body
@@ -248,14 +254,23 @@ def ui_status(url: str, timeout_s: float = 8.0, resolve_ip: str = "") -> dict[st
         return {"checked": True, "url": url, "ok": False, "error": str(exc)[:200]}
 
 
+_SAFE_SSH_HOST_RE = re.compile(r"[^\s\x00-\x1f]+")
+_SAFE_SYSTEMD_UNIT_RE = re.compile(r"[A-Za-z0-9_.@-]+")
+
+
 def ssh_systemd(host: str, units: list[str], user_units: bool = True, ssh_bin: str = "ssh",
                 timeout_s: float = 20.0) -> dict[str, Any]:
     """Read-only `systemctl is-active` over SSH (BatchMode, no password prompts)."""
     if not host or not units:
         return {"checked": False, "reason": "no ssh host/units configured"}
+    if host.startswith("-") or not _SAFE_SSH_HOST_RE.fullmatch(host):
+        return {"checked": True, "host": host, "ok": False, "error": "invalid ssh host"}
+    for u in units:
+        if not isinstance(u, str) or not _SAFE_SYSTEMD_UNIT_RE.fullmatch(u):
+            return {"checked": True, "host": host, "ok": False, "error": f"invalid systemd unit name: {u!r}"}
     scope = "--user " if user_units else ""
     remote = " ; ".join(f"echo {u}=$(systemctl {scope}is-active {u})" for u in units)
-    cmd = [ssh_bin, "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", host, remote]
+    cmd = [ssh_bin, "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "--", host, remote]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s, creationflags=NO_WINDOW)
     except FileNotFoundError:

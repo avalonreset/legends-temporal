@@ -11,7 +11,7 @@
 | `--id-prefix canary-` | `WorkflowId STARTS_WITH "canary-"` |
 | `--query "..."` | Your raw clause, ANDed with the above |
 
-Useful raw clauses: `StartTime > '2026-01-01T00:00:00Z'`, `CloseTime BETWEEN ... AND ...`, `TaskQueue = 'ops'`, `ExecutionStatus = 'Running' AND StartTime < '...'` (stuck runs). Statuses: `Running`, `Completed`, `Failed`, `Canceled`, `Terminated`, `ContinuedAsNew`, `TimedOut`. Schedule-started runs also carry `TemporalScheduledById`, so `TemporalScheduledById = 'my-schedule'` finds every run of one schedule.
+Useful raw clauses: `StartTime > '2026-01-01T00:00:00Z'`, `CloseTime BETWEEN ... AND ...`, `TaskQueue = 'ops'`, `ExecutionStatus = 'Running' AND StartTime < '...'` (stuck runs). Statuses: `Running`, `Completed`, `Failed`, `Canceled`, `Terminated`, `ContinuedAsNew`, `TimedOut`, `Paused` (Server `>=1.33.0` / Python SDK `>=1.38.0`). Schedule-started runs also carry `TemporalScheduledById`, so `TemporalScheduledById = 'my-schedule'` finds every run of one schedule.
 
 On Postgres visibility, `STARTS_WITH` and the standard keyword attributes work. Advanced search attributes need Elasticsearch or a recent SQL visibility store.
 
