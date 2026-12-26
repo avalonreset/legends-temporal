@@ -10,6 +10,8 @@
 [![Empire Pack](https://img.shields.io/badge/knowledge-Empire%20pack-ff0000?style=flat-square&labelColor=000000)](knowledge/temporal/pack.json)
 [![License: MIT](https://img.shields.io/badge/license-MIT-ff0000?style=flat-square&labelColor=000000)](LICENSE)
 
+[![CTO Legends Module](https://img.shields.io/badge/cto--legends-module%20spec%20%26%20handoff-ff0000?style=flat-square&labelColor=000000)](https://cto-legends.com/modules/legends-temporal) **Live module spec & agent handoff:** [cto-legends.com/modules/legends-temporal](https://cto-legends.com/modules/legends-temporal) | **Free AI readiness grader:** [cto-legends.com/grade](https://cto-legends.com/grade)
+
 Every week, developers try to automate recurring jobs, rank checks, or delayed follow-ups by reaching for whatever timer sits closest at hand: a background `sleep` loop in a terminal, a local workstation crontab, or the built-in scheduled prompts tab inside a desktop AI chat app. Within days, a laptop sleeps through a 2:30am run, a subshell exits and kills the background timer, or an unattended 3:00am chat prompt stalls behind an interactive approval popup.
 
 **The human is the controller. The agents do the operating. Stop being your computer's assistant.**
